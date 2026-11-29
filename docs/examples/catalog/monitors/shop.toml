@@ -4,7 +4,7 @@
 config_version = 1
 type = "http"
 name = "Web shop"
-tags = ["web"]
+tags = ["web", "shop"]
 
 [http]
 url = "https://shop.example.org/"

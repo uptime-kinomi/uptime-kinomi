@@ -1,0 +1,10 @@
+# One monitor for everything the shop needs: the web shop, its API and the
+# database (all monitors with tags = ["shop"]). It is DOWN as soon as one
+# of them is DOWN. Put it on a public page instead of the three: visitors
+# see whether the shop works, not which part failed.
+config_version = 1
+type = "tag"
+name = "Shop"
+
+[tag]
+tag = "shop"

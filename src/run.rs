@@ -16,6 +16,7 @@ use crate::config::Config;
 use crate::config::incidents::Incident;
 use crate::config::maintenance::Maintenance;
 use crate::history::History;
+use crate::monitors::tag::{Member, Summary, summarize};
 use crate::monitors::{CheckResult, Kind, Monitor};
 use crate::notifiers::{self, Job, Message, Notifier};
 use crate::render::{self, MonitorView, Renderer, SelfStatus, Snapshot};
@@ -56,6 +57,12 @@ struct Service {
     auth: Option<Arc<Auth>>,
     /// Last successful log flush (Unix seconds), for the self status.
     last_flush: Option<i64>,
+    /// Tag monitors: their members (empty for other monitors).
+    tag_members: Vec<Vec<usize>>,
+    /// Tag monitors: the summary logged last, and when it is logged again
+    /// even if unchanged.
+    tag_logged: Vec<Option<Summary>>,
+    tag_next: Vec<Option<Instant>>,
 }
 
 /// What the first deadline of a push monitor after a start is based on.
@@ -225,6 +232,7 @@ pub fn run(mut config: Config) -> Result<(), String> {
         }
         let now = Instant::now();
         service.check_push_deadlines(now);
+        service.update_tags(now);
         service.send_due_reminders(clock::unix_seconds(SystemTime::now()));
         if now >= next_flush {
             if let Some(jump) = jumps.check(SystemTime::now(), now) {
@@ -449,6 +457,9 @@ impl Service {
                 }
             })
             .collect();
+        let tag_members: Vec<Vec<usize>> = (0..monitors.len())
+            .map(|i| crate::monitors::tag::members(&monitors, i))
+            .collect();
         let started = Instant::now();
         let push_deadline = monitors
             .iter()
@@ -471,6 +482,9 @@ impl Service {
             maintenance,
             auth: None,
             last_flush: None,
+            tag_logged: vec![None; tag_members.len()],
+            tag_next: vec![None; tag_members.len()],
+            tag_members,
         })
     }
 
@@ -694,6 +708,54 @@ impl Service {
                     });
                 }
             }
+        }
+    }
+
+    /// Tag monitors: log the summary of their members at once when its
+    /// state changes, else every `interval` (SPEC.md §4.10). After a
+    /// start, wait for a result of every member, at most one interval.
+    fn update_tags(&mut self, now: Instant) {
+        let t = clock::unix_seconds(SystemTime::now());
+        for i in 0..self.monitors.len() {
+            if self.tag_members[i].is_empty() {
+                continue;
+            }
+            let members: Vec<Member> = self.tag_members[i]
+                .iter()
+                .map(|&j| Member {
+                    name: &self.monitors[j].name,
+                    state: self.states[j].state,
+                    maintenance: self.in_maintenance(j, t),
+                })
+                .collect();
+            let settling = now < self.started + self.monitors[i].interval
+                && members.iter().any(|m| m.state == State::Unknown);
+            let summary = summarize(&members);
+            let due = self.tag_next[i].is_none_or(|next| now >= next);
+            let changed = self.tag_logged[i]
+                .as_ref()
+                .is_none_or(|last| !last.same_state(&summary));
+            if summary == Summary::Unknown || settling || !(changed || due) {
+                continue;
+            }
+            self.tag_next[i] = Some(now + self.monitors[i].interval);
+            let time = SystemTime::now();
+            let result = |status, msg: &str| CheckResult {
+                status,
+                latency: None,
+                msg: msg.to_string(),
+                cert_expires: None,
+            };
+            match &summary {
+                Summary::Result(status, msg) => self.process(i, &result(*status, msg), time),
+                Summary::Maintenance => self.process_maintenance(
+                    i,
+                    &result(crate::monitors::Status::Up, "all in maintenance"),
+                    time,
+                ),
+                Summary::Unknown => {}
+            }
+            self.tag_logged[i] = Some(summary);
         }
     }
 
@@ -1099,5 +1161,115 @@ mod tests {
         // No result for a day, but a reminder every hour.
         service.send_due_reminders(t + 3600);
         assert_eq!(service.notify[0].last_down_notice, Some(t + 3600));
+    }
+
+    /// Two tcp monitors with tag `shop` (never polled here) and the tag
+    /// monitor `t` for them.
+    fn tag_service(dir: &TestDir) -> (Service, [usize; 3]) {
+        dir.write(
+            "kinomi.toml",
+            &format!(
+                "config_version = 1\n[storage]\ndata_dir = \"{}/data\"\n",
+                dir.path().display()
+            ),
+        );
+        for (id, name) in [("a", "Shop"), ("b", "API")] {
+            dir.write(
+                &format!("monitors/{id}.toml"),
+                &format!(
+                    "config_version = 1\nname = \"{name}\"\ntype = \"tcp\"\nretries = 0\n\
+                     tags = [\"shop\"]\n[tcp]\nhost = \"127.0.0.1\"\nport = 9\n"
+                ),
+            );
+        }
+        dir.write(
+            "monitors/t.toml",
+            "config_version = 1\nname = \"Shop (all)\"\ntype = \"tag\"\ninterval = \"1m\"\n\
+             [tag]\ntag = \"shop\"\n",
+        );
+        let env = |_: &str| None;
+        let (config, problems) = crate::config::load(dir.path(), &env, None);
+        let mut config = config.unwrap_or_else(|| panic!("{problems:?}"));
+        let index = |id: &str| config.monitors.iter().position(|m| m.id == id).unwrap();
+        let ids = [index("a"), index("b"), index("t")];
+        let maintenance = Arc::new(std::mem::take(&mut config.maintenance));
+        let service =
+            Service::open(config, timezone("UTC"), Arc::new(Vec::new()), maintenance).unwrap();
+        (service, ids)
+    }
+
+    #[test]
+    fn tag_monitor_sums_up_its_members() {
+        let dir = TestDir::new("run-tag");
+        let (mut service, [a, b, t]) = tag_service(&dir);
+        assert!(!service.monitors[t].is_polled());
+        assert_eq!(service.tag_members[t], [a, b]);
+        let start = service.started;
+        // Nothing known yet: nothing logged.
+        service.update_tags(start);
+        assert_eq!(service.histories["t"].last_check, None);
+        let now = SystemTime::now();
+        let up = CheckResult::up(Duration::from_millis(5), "ok");
+        let refused = CheckResult::fail(None, "connection refused");
+        // After the start, it waits for every member (at most an interval).
+        service.apply(a, &up, now);
+        service.update_tags(start);
+        assert_eq!(service.histories["t"].last_check, None);
+        service.apply(b, &refused, now);
+        service.update_tags(start);
+        // At once, without retries of its own.
+        assert_eq!(service.states[t].state, State::Down);
+        assert_eq!(service.histories["t"].last_msg, "1 of 2 down: API");
+        // The same state: logged again only after its interval, also when
+        // the message changes.
+        let next = service.tag_next[t];
+        service.apply(a, &refused, now);
+        service.update_tags(start + Duration::from_secs(30));
+        assert_eq!(service.tag_next[t], next);
+        assert_eq!(service.histories["t"].last_msg, "1 of 2 down: API");
+        service.update_tags(start + Duration::from_secs(61));
+        assert_eq!(service.tag_next[t], Some(start + Duration::from_secs(121)));
+        assert_eq!(service.histories["t"].last_msg, "2 of 2 down: Shop, API");
+        // A new state: at once.
+        service.apply(a, &up, now);
+        service.apply(b, &up, now);
+        service.update_tags(start + Duration::from_secs(62));
+        assert_eq!(service.states[t].state, State::Up);
+        assert_eq!(service.histories["t"].last_msg, "2 of 2 up");
+    }
+
+    #[test]
+    fn tag_monitor_stops_waiting_for_members_after_an_interval() {
+        let dir = TestDir::new("run-tag-wait");
+        let (mut service, [a, _, t]) = tag_service(&dir);
+        let start = service.started;
+        service.apply(
+            a,
+            &CheckResult::up(Duration::from_millis(5), "ok"),
+            SystemTime::now(),
+        );
+        service.update_tags(start + Duration::from_secs(59));
+        assert_eq!(service.histories["t"].last_check, None);
+        service.update_tags(start + Duration::from_secs(60));
+        assert_eq!(service.states[t].state, State::Up);
+        assert_eq!(service.histories["t"].last_msg, "1 of 1 up");
+    }
+
+    #[test]
+    fn tag_monitor_without_members_warns() {
+        let dir = TestDir::new("run-tag-empty");
+        dir.write("kinomi.toml", "config_version = 1\n");
+        dir.write(
+            "monitors/t.toml",
+            "config_version = 1\nname = \"T\"\ntype = \"tag\"\nretries = 2\n[tag]\ntag = \"none\"\n",
+        );
+        let env = |_: &str| None;
+        let (_, problems) = crate::config::load(dir.path(), &env, None);
+        let all = format!("{problems:?}");
+        assert!(all.contains("no enabled monitor has tag 'none'"), "{all}");
+        assert!(
+            all.contains("retries has no effect on tag monitors"),
+            "{all}"
+        );
     }
 }

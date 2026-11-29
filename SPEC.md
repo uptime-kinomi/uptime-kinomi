@@ -203,10 +203,10 @@ notifications = ["phone"]            # built-in default [] (none)
 
 ```toml
 config_version = 1
-type = "http"                 # http | tcp | dns | push | ping | command
+type = "http"                 # http | tcp | dns | push | ping | command | domain | tag
 name = "My blog"              # display name, 1-100 characters (HTML-escaped on output)
 description = "..."           # optional, max 1000 characters, shown on private pages only
-interval = "60s"              # min "10s"
+interval = "60s"              # min "10s"; domain monitors: default "12h", min "1h" (§4.9)
 timeout = "10s"               # must be < interval, also when inherited from [defaults] (not for push: warns)
 retries = 1                   # 0-10; failures tolerated: DOWN after retries + 1 in a row (PENDING before)
 notifications = ["phone", "telegram"]   # notifier IDs
@@ -375,7 +375,7 @@ or someone may be in the middle when `tls_verify = false`).
   GitHub API allows 60 unauthenticated requests per hour and IP address.
 
 **Compatibility.** New optional keys in `[http]`, so a 1.x minor release
-(§16). The planned `json` monitor type (§4.9) is replaced by these keys.
+(§16). The `json` monitor type planned before 1.1 is replaced by these keys.
 
 ### 4.4 `tcp` — TCP port open
 
@@ -725,12 +725,133 @@ the last run can be kept in a file and downloaded, never shown:
 - Compatibility: a new monitor type and a new optional table in
   `kinomi.toml`, a 1.x minor release (§16).
 
-### 4.9 Planned for later versions
-`smtp` and `imap` with STARTTLS, `mqtt`, `udp`, `ntp`, domain expiry (RDAP),
-a local `system` monitor (free disk space, temperature) without an
-external program.
+### 4.9 `domain` — domain registration expiry (since 1.3)
 
----
+```toml
+type = "domain"
+interval = "12h"          # default for domain monitors (not [defaults] interval); at least "1h"
+[domain]
+name = "example.org"      # the registered domain, not www.example.org; international names as xn--...
+expiry_warn = "30d"       # default; WARN when the registration expires within this time; "0s" off
+expiry_fail = "7d"        # default; fail when it expires within this time; "0s" off
+# server = "https://rdap.example/"   # optional RDAP base URL; default: from the built-in list
+```
+
+- **RDAP** (RFC 9083), the successor of whois: kinomi asks the registry of
+  the top-level domain with `GET {server}domain/{name}` and
+  `Accept: application/rdap+json`. The registry's server comes from a
+  list built into kinomi: IANA's RDAP bootstrap file (RFC 9224,
+  `https://data.iana.org/rdap/dns.json`) as of the release, regenerated
+  before every release by `contrib/release/update-rdap.py` into
+  `assets/rdap-servers.txt` (only https servers; the longest matching
+  suffix wins). kinomi does not download the bootstrap file at run time,
+  so `check-config` knows the server too. `server` overrides it (http or
+  https), e.g. for a registry that is missing from IANA's list.
+- Some registries publish no RDAP server (e.g. `.de`, `.eu`, `.ch`, `.at`,
+  `.io` as of 2026-11): `check-config` error `no RDAP server is known for
+  .de` unless `server` is set. Others answer without an expiry date
+  (`.nl`): `no expiry date`. DENIC (`.de`) and SIDN (`.nl`) publish none,
+  because their domains do not expire while they are paid.
+- Only the registered domain has an RDAP record: `www.example.org` gets
+  `domain not found`.
+- **Limits:** the answer is read up to 256 KiB, with the monitor's
+  `timeout`, without compression, following at most 3 redirects (not
+  from https to http). It is parsed with the JSON parser of `http`'s JSON
+  checks (§4.3); `events` and `status` are looked at up to 32 entries each.
+  The evaluation is a fuzz target (`rdap`). Nothing of the answer is
+  logged or shown except kinomi's own summary.
+- **Result:** the `eventDate` of the event with `eventAction`
+  `expiration` (RFC 3339) is the expiry date. A domain status that means
+  the domain is being lost or does not resolve (`redemption period`,
+  `pending delete`, `client hold`, `server hold`, RFC 8056) fails the check;
+  other statuses (`client transfer prohibited`, ...) are fine.
+- **Queries:** registries limit RDAP queries, so domain monitors default
+  to `interval = "12h"` instead of `[defaults] interval`, and an
+  `interval` below `1h` is a `check-config` error. Only the registry gets
+  the domain name; the bootstrap list needs no query.
+
+| Result | `msg` |
+|---|---|
+| UP | `expires 2027-08-13` |
+| WARN | `expires 2026-12-19, in 20 days` (within `expiry_warn`) |
+| FAIL | `expires 2026-12-03, in 4 days` (within `expiry_fail`; `in 1 day`, `within a day`), `expired 2026-11-20` |
+| FAIL | `status: redemption period`, `status: pending delete`, `status: client hold`, `status: server hold` |
+| FAIL | `no expiry date` (the answer has no expiration event), `RDAP: invalid answer`, `RDAP: answer too large`, `RDAP: read failed` |
+| FAIL | `domain not found` (HTTP 404), `RDAP 429` (other HTTP statuses likewise), and the connection errors of `http` (`timeout`, `host not found`, `TLS ...`) |
+
+- Compatibility: a new monitor type, a 1.x minor release (§16). The
+  built-in server list may change with every release.
+
+### 4.10 `tag` — one monitor for all monitors with a tag (since 1.3)
+
+```toml
+type = "tag"
+name = "Shop"
+interval = "60s"          # the summary is logged at least this often (heartbeat bar); changes at once
+[tag]
+tag = "shop"              # stands for all monitors with this tag
+```
+
+A tag monitor shows the combined state of several monitors as one, e.g.
+on a public page that should say whether "the shop" works without listing
+its web server, database and payment API.
+
+- **Members:** every enabled monitor whose `tags` contain `tag`, except
+  tag monitors (no nesting; a tag monitor's own `tags` only place it on
+  pages and in maintenance windows). Without members, `check-config`
+  warns (`no enabled monitor has tag 'shop'`) and the tag monitor stays
+  `UNKNOWN`.
+- **Summary** of the members' states (after their own `retries`):
+  `DOWN` if a member is `DOWN`, else `WARN` if a member is `WARN`, else
+  `UP` (`PENDING` counts as up, §4.2). Members without a result yet
+  (`UNKNOWN`) and members inside a maintenance window (§14.2) do not
+  count. If every member with a result is in maintenance, the tag
+  monitor's result is `MAINT` (`msg="all in maintenance"`).
+- **Not polled:** the event loop computes the summary whenever a member's
+  result comes in (and at least every 0.5 s), and logs it as the tag
+  monitor's result at once when its state changes, else every `interval`
+  (so a new message with the same state, e.g. a second member DOWN, waits
+  until then). After kinomi starts, it waits until every member has a
+  result, at most one `interval`. So it changes state together with its
+  members, has its own heartbeat bar, uptime, incidents and
+  notifications, and needs no queue or worker. Results have no latency.
+- `retries` is always 0 (the members have their own); `timeout` has no
+  effect. Setting either in the tag monitor's file warns; `[defaults]`
+  does not apply to them.
+- **Messages** name members by `name`, at most three, then `...`. Like all
+  messages they are only on private pages and in notifications, never on
+  public pages (§8.2), so a public page shows the state of the tag monitor
+  but not which member failed.
+
+| Result | `msg` |
+|---|---|
+| UP | `4 of 4 up`, `3 of 3 up, 1 in maintenance` |
+| WARN | `1 of 4 warn: Payment API` |
+| FAIL | `2 of 4 down: Web shop, Database` |
+| MAINT | `all in maintenance` |
+
+- A tag monitor's own maintenance windows apply as usual: its result is
+  then `MAINT` too. Notifications work as for every monitor: e.g. notify
+  for the tag monitor and set `notifications = []` on its members.
+- Compatibility: a new monitor type, a 1.x minor release (§16).
+
+### 4.11 Planned for later versions
+
+- `smtp` and `imap` with STARTTLS, `mqtt`, `udp`, `ntp`, a local `system`
+  monitor (free disk space, temperature) without an external program.
+- **Gap detection:** an alert when the Pi itself was off (or kinomi was
+  not running) for longer than a configured time, e.g. `gap_alert = "15m"`
+  in `kinomi.toml`: at the start, kinomi compares the time of the last log
+  entry with now and notifies (`kinomi was not running from ... to ...`).
+  A Pi without a real-time clock starts with a wrong time (fake-hwclock)
+  until NTP has synchronized; kinomi already waits for a plausible clock
+  and detects jumps (§10.1), but that does not prove the time is right.
+  Idea: a global NTP server setting (`[time] ntp_server`) that kinomi asks
+  (SNTP, a fuzzed parser) before it trusts the clock for the gap, and
+  reports a wrong system clock. Setting the system clock needs root
+  (`CAP_SYS_TIME`), so kinomi does not set it (§10.6). This reports a gap
+  after the fact; an alert while the Pi is off needs a second machine
+  (the outbound heartbeat to another kinomi, §3.3).
 
 ## 5. Notifications
 
@@ -1372,6 +1493,7 @@ Exit codes: 0 ok, 1 runtime error, 2 configuration or usage error,
     `minisign` and `sudo` with apt, and creates `KINOMI_USER` (default `kinomi`) if
     it does not exist; files belong to that user and user commands run as it.
 - `release/sign-release.sh`: maintainer tool (§12.1).
+- `release/update-rdap.py`: regenerates `assets/rdap-servers.txt` from IANA before a release (§4.9).
 
 ### 10.6 Running without root
 kinomi is designed to run as an ordinary user. Nothing needs privileges:
@@ -1434,7 +1556,8 @@ OS), never root or `CAP_NET_RAW`.
 2. Every byte from the network is size-limited before parsing; every parser
    of network data is fuzzed in CI (`fuzz/`): HTTP requests and routing,
    Basic Auth, push, redirect targets, DNS responses, certificates, release
-   metadata, JSON responses (compared with `serde_json`), ICMP echo replies. So are the parsers of configuration, log and state files. HTTP
+   metadata, JSON responses (compared with `serde_json`), ICMP echo replies,
+   RDAP answers. So are the parsers of configuration, log and state files. HTTP
    responses are parsed by ureq.
 3. Nothing fetched from monitored targets is stored, displayed or forwarded,
    only kinomi's own summary. The output of `command` programs is not read
@@ -1622,7 +1745,8 @@ enable the timer by default (`--no-auto-update`, `kinomi_auto_update: false`).
 | ✅ **v1.0** | Hardening, documentation, compatibility policy (§16), first stable release |
 | ✅ **v1.1** | JSON checks for `http` monitors (§4.3) |
 | ✅ **v1.2** | `ping` (§4.7), `command` (§4.8), TLS for `tcp` (§4.4) |
-| later | §4.9, `smtp` notifier, `.deb` packages, uptime-kuma config importer |
+| **v1.3** | `domain` (§4.9), `tag` (§4.10) |
+| later | §4.11 (incl. gap detection), `smtp` notifier, `.deb` packages, uptime-kuma config importer |
 
 ---
 

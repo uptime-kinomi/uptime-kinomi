@@ -5,6 +5,7 @@ type = "http"
 name = "API"
 interval = "30s"
 timeout = "5s"
+tags = ["shop"]
 
 [http]
 url = "https://api.example.org/health"

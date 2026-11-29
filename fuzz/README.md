@@ -13,6 +13,7 @@ trips, redirect scheme rules) and fail when one breaks.
 | `dns_response` | DNS response (last byte picks the record type) | network |
 | `x509` | certificate from a TLS handshake (notAfter reader) | network |
 | `icmp` | echo reply from an ICMP datagram socket (ping monitor; first byte: IPv6 flag) | network |
+| `rdap` | RDAP answer of a registry (domain monitor) | network |
 | `release` | `SHA256SUMS` + minisign signature for `self-update` | network |
 | `auth` | `Authorization` header, htpasswd file | network, disk |
 | `config` | all configuration file types (first byte picks the type) | disk |

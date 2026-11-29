@@ -51,6 +51,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "rdap"
+path = "fuzz_targets/rdap.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "release"
 path = "fuzz_targets/release.rs"
 test = false

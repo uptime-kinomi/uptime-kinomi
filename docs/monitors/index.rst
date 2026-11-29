@@ -39,11 +39,18 @@ Which type do I need?
        server with STARTTLS, your own script (Nagios plugins work)
      - ``command``
      - :doc:`command`
+   * - my domain's registration is about to expire
+     - ``domain``
+     - :doc:`domain`
+   * - several monitors together work: one line for "the shop" on a
+       public page
+     - ``tag``
+     - :doc:`tag`
 
-``http``, ``tcp``, ``ping`` and ``dns`` are *active*: kinomi performs the
-check. ``command`` runs a program on the Pi. ``push`` is *passive*:
-something else calls kinomi, and kinomi notices when the call does not
-come.
+``http``, ``tcp``, ``ping``, ``dns`` and ``domain`` are *active*: kinomi
+performs the check. ``command`` runs a program on the Pi. ``push`` is
+*passive*: something else calls kinomi, and kinomi notices when the call
+does not come. ``tag`` sums up other monitors.
 
 .. toctree::
    :maxdepth: 1
@@ -54,6 +61,8 @@ come.
    dns
    push
    command
+   domain
+   tag
 
 .. _common-keys:
 
@@ -66,7 +75,7 @@ These keys work in every monitor file, before the type's own section
 .. code-block:: toml
 
    config_version = 1
-   type = "http"                  # http | tcp | ping | dns | push | command
+   type = "http"                  # http | tcp | ping | dns | push | command | domain | tag
    name = "My blog"               # shown on pages and in notifications, 1-100 characters
    description = "..."            # optional, shown on private pages only
    interval = "60s"               # how often to check; at least 10s

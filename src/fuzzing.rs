@@ -199,6 +199,37 @@ pub fn x509(data: &[u8]) {
     let _ = monitors::tls::cert_not_after(data);
 }
 
+/// An RDAP answer of a `domain` monitor. Whatever it contains, the message
+/// is kinomi's own: a date, a status class or a fixed text, never received
+/// text.
+pub fn rdap(data: &[u8]) {
+    use monitors::Status;
+    use std::time::Duration;
+    let now = 1_800_000_000;
+    let (status, msg) = monitors::domain::evaluate(
+        data,
+        now,
+        Duration::from_secs(30 * 86400),
+        Duration::from_secs(7 * 86400),
+    );
+    let fixed = [
+        "RDAP: invalid answer",
+        "no expiry date",
+        "status: redemption period",
+        "status: pending delete",
+        "status: client hold",
+        "status: server hold",
+    ];
+    let dated = ["expires ", "expired "]
+        .iter()
+        .any(|p| msg.starts_with(p) && msg.as_bytes().get(p.len() + 4) == Some(&b'-'));
+    assert!(fixed.contains(&msg.as_str()) || dated, "{msg}");
+    assert!(msg.len() < 60 && !msg.contains(['<', '"', '\n']));
+    if status == Status::Up {
+        assert!(msg.starts_with("expires ") && !msg.contains(','));
+    }
+}
+
 /// A packet from an ICMP datagram socket (ping monitor). First byte: bit 0
 /// selects IPv6, then the packet. It is matched against a fixed payload and
 /// against its own tail, so the accepting path is reached too.
@@ -421,6 +452,7 @@ pub const TARGETS: &[(&str, Target)] = &[
     ("dns_response", dns_response),
     ("x509", x509),
     ("icmp", icmp),
+    ("rdap", rdap),
     ("release", release),
     ("auth", auth),
     ("config", config),

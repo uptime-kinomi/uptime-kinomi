@@ -228,6 +228,7 @@ pub fn load(dir: &Path, env: paths::EnvFn, runtime: Option<&Path>) -> (Option<Co
             &dir.join("monitors"),
             &mut problems,
         );
+        check_tags(&monitor_list, &dir.join("monitors"), &mut problems);
     }
 
     let mut notifier_list = Vec::new();
@@ -396,6 +397,20 @@ fn check_push(
             monitors_dir,
             "keep_output: the output is written, but only offered for download with server.htpasswd_file",
         );
+    }
+}
+
+/// A tag monitor without members would stay UNKNOWN.
+fn check_tags(monitors: &[Monitor], monitors_dir: &Path, problems: &mut Problems) {
+    for (i, m) in monitors.iter().enumerate() {
+        if let Some(tag) = m.summary_tag.as_ref().filter(|_| m.enabled) {
+            if monitors::tag::members(monitors, i).is_empty() {
+                problems.warning(
+                    &monitors_dir.join(format!("{}.toml", m.id)),
+                    format!("no enabled monitor has tag '{tag}': this tag monitor stays UNKNOWN"),
+                );
+            }
+        }
     }
 }
 

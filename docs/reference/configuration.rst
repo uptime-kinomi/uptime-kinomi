@@ -99,7 +99,7 @@ Other files
    * - ``monitors/``
      - :ref:`common-keys`, :doc:`/monitors/http`, :doc:`/monitors/tcp`,
        :doc:`/monitors/ping`, :doc:`/monitors/dns`, :doc:`/monitors/push`,
-       :doc:`/monitors/command`
+       :doc:`/monitors/command`, :doc:`/monitors/domain`, :doc:`/monitors/tag`
    * - ``notifications/``
      - :doc:`/notifications/index`, :doc:`/notifications/ntfy`,
        :doc:`/notifications/gotify`, :doc:`/notifications/telegram`,

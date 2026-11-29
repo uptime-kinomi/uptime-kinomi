@@ -7,10 +7,12 @@
 
 pub mod command;
 pub mod dns;
+pub mod domain;
 pub mod http;
 pub mod json;
 pub mod ping;
 pub mod push;
+pub mod tag;
 pub mod tcp;
 pub mod tls;
 
@@ -112,12 +114,14 @@ pub struct Monitor {
     pub push_token: Option<Secret>,
     /// Push monitors only: extra time after `interval` before it fails.
     pub grace: Duration,
+    /// Tag monitors only: the tag of the monitors it stands for.
+    pub summary_tag: Option<String>,
 }
 
 impl Monitor {
-    /// Polled by the scheduler (everything except push monitors).
+    /// Polled by the scheduler (everything except push and tag monitors).
     pub fn is_polled(&self) -> bool {
-        self.enabled && self.kind != Kind::Push
+        self.enabled && !matches!(self.kind, Kind::Push | Kind::Tag)
     }
 }
 
@@ -140,6 +144,8 @@ pub enum Kind {
     Push,
     Ping,
     Command,
+    Domain,
+    Tag,
 }
 
 impl Kind {
@@ -151,6 +157,8 @@ impl Kind {
             Kind::Push => "push",
             Kind::Ping => "ping",
             Kind::Command => "command",
+            Kind::Domain => "domain",
+            Kind::Tag => "tag",
         }
     }
 }
@@ -177,6 +185,8 @@ struct MonitorFile {
     push: Option<push::PushFile>,
     ping: Option<ping::PingFile>,
     command: Option<command::CommandFile>,
+    domain: Option<domain::DomainFile>,
+    tag: Option<tag::TagFile>,
 }
 
 /// Context for building a monitor from its file.
@@ -217,17 +227,39 @@ pub fn parse(id: &str, text: &str, ctx: &Context, p: &mut FileProblems) -> Optio
         }
     }
 
-    let interval = raw.interval.unwrap_or(ctx.defaults.interval);
+    // Domain monitors have their own default: registries limit queries.
+    let interval = match (raw.interval, raw.kind) {
+        (Some(interval), _) => interval,
+        (None, Kind::Domain) => domain::DEFAULT_INTERVAL,
+        (None, _) => ctx.defaults.interval,
+    };
     let timeout = raw.timeout.unwrap_or(ctx.defaults.timeout);
-    let retries = raw.retries.unwrap_or(ctx.defaults.retries);
+    // Tag monitors take the states of their members, after their retries.
+    let retries = match raw.kind {
+        Kind::Tag => 0,
+        _ => raw.retries.unwrap_or(ctx.defaults.retries),
+    };
     if interval < MIN_INTERVAL {
         p.error(format!("interval must be at least {MIN_INTERVAL}"));
     }
-    // Push monitors have no timeout: nothing is polled.
+    if raw.kind == Kind::Domain && interval < domain::MIN_INTERVAL {
+        p.error(format!(
+            "interval of a domain monitor must be at least {}",
+            domain::MIN_INTERVAL
+        ));
+    }
+    // Push and tag monitors have no timeout: nothing is polled.
     if raw.kind == Kind::Push && raw.timeout.is_some() {
         p.warning("timeout has no effect on push monitors (use push.grace)");
     }
-    if raw.kind != Kind::Push && (timeout.is_zero() || timeout >= interval) {
+    if raw.kind == Kind::Tag && raw.timeout.is_some() {
+        p.warning("timeout has no effect on tag monitors");
+    }
+    if raw.kind == Kind::Tag && raw.retries.is_some() {
+        p.warning("retries has no effect on tag monitors (their members have retries)");
+    }
+    let polled = !matches!(raw.kind, Kind::Push | Kind::Tag);
+    if polled && (timeout.is_zero() || timeout >= interval) {
         p.error(format!(
             "timeout ({timeout}) must be greater than 0 and less than interval ({interval})"
         ));
@@ -259,6 +291,8 @@ pub fn parse(id: &str, text: &str, ctx: &Context, p: &mut FileProblems) -> Optio
         (Kind::Push, raw.push.is_some()),
         (Kind::Ping, raw.ping.is_some()),
         (Kind::Command, raw.command.is_some()),
+        (Kind::Domain, raw.domain.is_some()),
+        (Kind::Tag, raw.tag.is_some()),
     ];
     for (kind, present) in tables {
         if present && kind != raw.kind {
@@ -269,11 +303,21 @@ pub fn parse(id: &str, text: &str, ctx: &Context, p: &mut FileProblems) -> Optio
             ));
         }
     }
+    let mut summary_tag = None;
     let (check, push): (Box<dyn Check>, Option<push::PushConfig>) = match (raw.kind, raw.push) {
         (Kind::Push, Some(file)) => (Box::new(push::PushCheck), Some(push::build(file, ctx, p)?)),
         (Kind::Push, None) => {
             p.error("type = \"push\" needs a [push] table");
             return None;
+        }
+        (Kind::Tag, _) => {
+            let Some(file) = raw.tag else {
+                p.error("type = \"tag\" needs a [tag] table");
+                return None;
+            };
+            let check = tag::build(file, p)?;
+            summary_tag = Some(check.tag.clone());
+            (Box::new(check), None)
         }
         (kind, _) => (
             build_check(
@@ -285,6 +329,7 @@ pub fn parse(id: &str, text: &str, ctx: &Context, p: &mut FileProblems) -> Optio
                     dns: raw.dns,
                     ping: raw.ping,
                     command: raw.command,
+                    domain: raw.domain,
                 },
                 timeout,
                 ctx,
@@ -311,6 +356,7 @@ pub fn parse(id: &str, text: &str, ctx: &Context, p: &mut FileProblems) -> Optio
         check,
         grace: push.as_ref().map_or(Duration::ZERO, |c| c.grace),
         push_token: push.map(|c| c.token),
+        summary_tag,
     })
 }
 
@@ -321,6 +367,7 @@ struct Tables {
     dns: Option<dns::DnsFile>,
     ping: Option<ping::PingFile>,
     command: Option<command::CommandFile>,
+    domain: Option<domain::DomainFile>,
 }
 
 fn build_check(
@@ -360,8 +407,12 @@ fn build_check(
             }
             None => missing(p),
         },
+        Kind::Domain => match tables.domain {
+            Some(file) => domain::build(file, timeout.0, p).map(|c| Box::new(c) as Box<dyn Check>),
+            None => missing(p),
+        },
         // Handled by the caller.
-        Kind::Push => None,
+        Kind::Push | Kind::Tag => None,
     }
 }
 
@@ -395,6 +446,7 @@ pub fn test_monitor(id: &str) -> Monitor {
         check: Box::new(AlwaysUp),
         push_token: None,
         grace: Duration::ZERO,
+        summary_tag: None,
     }
 }
 

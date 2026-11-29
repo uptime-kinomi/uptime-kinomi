@@ -4,6 +4,7 @@ config_version = 1
 type = "tcp"
 name = "PostgreSQL"
 interval = "2m"
+tags = ["shop"]
 
 [tcp]
 host = "db.example.org"

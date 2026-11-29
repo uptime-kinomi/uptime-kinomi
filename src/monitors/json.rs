@@ -106,16 +106,10 @@ pub fn evaluate(body: &[u8], path: &[Segment], expect: &Expect, now: i64) -> Res
     };
     let wrong_type = || Err("json: wrong type".to_string());
     match (expect, found) {
-        (Expect::MaxAge(max), Found::Str(s)) => {
-            let ts = (s.len() <= MAX_DATE && rfc3339_shape(&s))
-                .then(|| s.parse::<jiff::Timestamp>().ok())
-                .flatten()
-                .map(|t| t.as_second());
-            match ts {
-                Some(ts) => age(ts, *max, now),
-                None => Err("json: not a date".into()),
-            }
-        }
+        (Expect::MaxAge(max), Found::Str(s)) => match timestamp(&s) {
+            Some(ts) => age(ts, *max, now),
+            None => Err("json: not a date".into()),
+        },
         (Expect::MaxAge(max), Found::Num(n)) => match integer(&n) {
             Some(ts) => age(ts, *max, now),
             None => Err("json: not a date".into()),
@@ -161,6 +155,14 @@ fn age(ts: i64, max: Duration, now: i64) -> Result<(), String> {
         return Err(format!("json: too old ({n}{unit})"));
     }
     Ok(())
+}
+
+/// Unix seconds of an RFC 3339 `date-time` string (see [`rfc3339_shape`]).
+pub fn timestamp(s: &str) -> Option<i64> {
+    (s.len() <= MAX_DATE && rfc3339_shape(s))
+        .then(|| s.parse::<jiff::Timestamp>().ok())
+        .flatten()
+        .map(|t| t.as_second())
 }
 
 /// RFC 3339 `date-time` (`2026-10-16T02:00:00Z`, optional fraction,

@@ -1,0 +1,9 @@
+# Your domain's registration: WARN 30 days before it expires, failure 7
+# days before. kinomi asks the registry (RDAP) twice a day by default.
+config_version = 1
+type = "domain"
+name = "example.org registration"
+retries = 0
+
+[domain]
+name = "example.org"           # the registered domain, not www.example.org
