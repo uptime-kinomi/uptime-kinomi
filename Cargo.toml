@@ -26,7 +26,7 @@ signal-hook = { version = "0.4", default-features = false }
 # Mozilla CA roots for the certificate expiry check (already used by ureq).
 webpki-roots = "1"
 # Time zones for status pages, from the system tz database only.
-jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+jiff = { version = "1.0", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 # bcrypt core for htpasswd (format handling is ours: no alloc, no 2nd getrandom).
 bcrypt = { version = "0.19", default-features = false }
 # Inbound HTTP request parsing for the built-in server.
