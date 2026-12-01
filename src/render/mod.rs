@@ -61,7 +61,7 @@ fn favicon_with_dot(color: &str) -> String {
     FAVICON.replacen(
         "</svg>",
         &format!(
-            "<circle cx=\"92\" cy=\"92\" r=\"36\" fill=\"{color}\" stroke=\"#fff\" stroke-width=\"8\"/></svg>"
+            "<circle cx=\"100\" cy=\"100\" r=\"25\" fill=\"{color}\" stroke=\"#fff\" stroke-width=\"7\"/></svg>"
         ),
         1,
     )
@@ -779,7 +779,7 @@ mod tests {
         // The logo with a dot of the state's colour; every page links one.
         let up = &site.files["/assets/favicon-up.svg"].body;
         let up = std::str::from_utf8(up).unwrap();
-        assert!(up.starts_with("<svg") && up.trim_end().ends_with("stroke-width=\"8\"/></svg>"));
+        assert!(up.starts_with("<svg") && up.trim_end().ends_with("stroke-width=\"7\"/></svg>"));
         assert!(up.contains("fill=\"#1f9d55\""));
         let home = std::str::from_utf8(&site.files["/home/"].body).unwrap();
         assert!(home.contains("href=\"../assets/favicon-"));
