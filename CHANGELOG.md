@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Upgrade test: also reads the data written by 1.3.0.
+
 ## [1.3.0] - 2026-12-01
 
 Two new monitor types: `domain` (when a domain registration expires, from
