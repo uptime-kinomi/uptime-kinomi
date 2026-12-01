@@ -27,15 +27,45 @@ A public page for the family
 Tags keep pages up to date by themselves: give a new monitor the tag
 ``home``, and it appears in the *At home* group without touching the page.
 
-A page for customers, with badges
----------------------------------
+A page with badges
+------------------
 
 .. literalinclude:: /examples/catalog/pages/web.toml
    :language: toml
    :caption: pages/web.toml
 
 ``show_badges = true`` also generates small images for every monitor of the
-page, in the style you know from GitHub READMEs (see `Badges`_ below).
+page, in the style you know from GitHub READMEs (see `Badges`_ below). For
+the customers themselves, one line for the whole shop is often better: a
+:doc:`tag monitor </monitors/tag>` (``pages/shop.toml`` there).
+
+The browser tab
+---------------
+
+The icon of a page in the browser tab shows its state at a glance: the
+kinomi logo with a dot in the corner. A page left open in a tab updates it
+with every automatic refresh (``auto_refresh``).
+
+.. list-table::
+   :header-rows: 1
+   :widths: 20 80
+
+   * - Dot
+     - When
+   * - red
+     - A monitor on the page is DOWN.
+   * - yellow
+     - None is DOWN, but one is WARN or PENDING (failed, retries left).
+       Stricter than the banner, which still says "All systems
+       operational" then.
+   * - green
+     - Everything is up.
+   * - blue
+     - Everything with data is in maintenance.
+   * - grey
+     - No data yet.
+
+Set ``status_favicon = false`` in a page file for the plain logo.
 
 A private page with everything
 ------------------------------
@@ -288,6 +318,10 @@ Page keys
    * - ``show_badges``
      - ``false``
      - Generate badges for the page's monitors.
+   * - ``status_favicon``
+     - ``true``
+     - The icon in the browser tab shows the page's state (see
+       `The browser tab`_); ``false``: always the plain logo.
    * - ``[[groups]]``
      - (at least one)
      - ``name`` (1-100 characters), and ``monitors`` and/or ``tags``.

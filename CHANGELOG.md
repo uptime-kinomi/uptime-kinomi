@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The favicon of a status page shows its state: the logo with a red,
+  yellow, green, blue (maintenance) or grey (no data) dot. One file per
+  state, so browser caches never show a stale one, and each page refresh
+  updates the tab. Page option `status_favicon` (default `true`; `false`
+  for the plain logo).
+
 ### Changed
 
 - Upgrade test: also reads the data written by 1.3.0.

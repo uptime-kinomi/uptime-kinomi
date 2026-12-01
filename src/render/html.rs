@@ -128,6 +128,23 @@ pub fn banner(views: &[&MonitorView]) -> (&'static str, &'static str) {
     }
 }
 
+/// The state a page's favicon shows (SPEC.md §8.4): stricter than the
+/// banner, any WARN or PENDING already counts.
+pub fn favicon_state(views: &[&MonitorView]) -> &'static str {
+    let any = |states: &[State]| views.iter().any(|v| states.contains(&v.state));
+    if any(&[State::Down]) {
+        "down"
+    } else if any(&[State::Warn, State::Pending]) {
+        "warn"
+    } else if any(&[State::Up]) {
+        "up"
+    } else if any(&[State::Maintenance]) {
+        "maint"
+    } else {
+        "unknown"
+    }
+}
+
 fn beat_title(tz: &TimeZone, b: &BeatRecord) -> String {
     let when = time(tz, b.time);
     match (b.beat, b.latency_ms) {
@@ -160,10 +177,24 @@ pub fn page(ctx: &Context, page: &Page, snap: &Snapshot) -> String {
     }
     let _ = writeln!(out, "<meta name=\"generator\" content=\"uptime-kinomi\">");
     let _ = writeln!(out, "<title>{}</title>", esc(&page.title));
+    let on_page: Vec<&MonitorView> = page
+        .groups
+        .iter()
+        .flat_map(|g| g.monitors.iter())
+        .filter(|&&i| ctx.monitors[i].enabled)
+        .map(|&i| &snap.monitors[i])
+        .collect();
+    // One file per state whose content never changes, so no cache can show
+    // a wrong one; the page refresh switches between them.
+    let icon = if page.status_favicon {
+        format!("favicon-{}.svg", favicon_state(&on_page))
+    } else {
+        "favicon.svg".into()
+    };
     let _ = writeln!(
         out,
         "<link rel=\"stylesheet\" href=\"../assets/kinomi.css\">\n\
-         <link rel=\"icon\" href=\"../assets/favicon.svg\" type=\"image/svg+xml\">\n\
+         <link rel=\"icon\" href=\"../assets/{icon}\" type=\"image/svg+xml\">\n\
          </head>\n<body>\n<div class=\"wrap\">"
     );
 
@@ -195,13 +226,6 @@ pub fn page(ctx: &Context, page: &Page, snap: &Snapshot) -> String {
     }
     let _ = writeln!(out, "</header>");
 
-    let on_page: Vec<&MonitorView> = page
-        .groups
-        .iter()
-        .flat_map(|g| g.monitors.iter())
-        .filter(|&&i| ctx.monitors[i].enabled)
-        .map(|&i| &snap.monitors[i])
-        .collect();
     let (class, text) = banner(&on_page);
     let _ = writeln!(
         out,
@@ -514,6 +538,7 @@ mod tests {
             }],
             show_incidents: true,
             show_badges: false,
+            status_favicon: true,
         }];
         let ctx = Context {
             pages: &pages,
@@ -605,6 +630,25 @@ mod tests {
         assert_eq!(b(&[State::Up, State::Down]), "Partial outage");
         assert_eq!(b(&[State::Down, State::Unknown]), "Major outage");
         assert_eq!(b(&[State::Unknown]), "No data yet");
+    }
+
+    #[test]
+    fn favicon_shows_the_worst_state() {
+        let f = |states: &[State]| {
+            let views: Vec<MonitorView> = states.iter().map(|&s| view(s)).collect();
+            favicon_state(&views.iter().collect::<Vec<_>>())
+        };
+        // Stricter than the banner: a warning is yellow.
+        assert_eq!(f(&[State::Up, State::Warn]), "warn");
+        assert_eq!(f(&[State::Up, State::Pending]), "warn");
+        assert_eq!(f(&[State::Warn, State::Down, State::Maintenance]), "down");
+        assert_eq!(f(&[State::Up, State::Unknown, State::Maintenance]), "up");
+        assert_eq!(f(&[State::Maintenance, State::Unknown]), "maint");
+        assert_eq!(f(&[State::Unknown]), "unknown");
+        assert_eq!(f(&[]), "unknown");
+        // The page links the icon of its state.
+        let page = render(true, "Web", vec![view(State::Up), view(State::Down)]);
+        assert!(page.contains("<link rel=\"icon\" href=\"../assets/favicon-down.svg\""));
     }
 
     #[test]

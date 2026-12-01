@@ -1105,6 +1105,7 @@ public = true                 # required; false: requires HTTP Basic Auth (§9.3
 description = "Is the internet broken, or just our Wi-Fi?"   # max 1000 characters, shown on the page, also if public
 show_incidents = true         # default true
 show_badges = true            # generate SVG badges for monitors on this page; default false
+status_favicon = true         # favicon with a dot in the page's state (§8.2); default true (since 1.4)
 
 [[groups]]
 name = "Internet"            # 1-100 characters
@@ -1150,6 +1151,19 @@ maintenance; WARN and PENDING count as up):
 | every measured monitor DOWN | ✗ Major outage | `down` |
 | otherwise | ⚠ Partial outage | `partial` |
 
+**Favicon** (since 1.4): with `status_favicon = true` (the default), a
+page's favicon is the logo with a coloured dot in the bottom right corner
+for the state of its enabled monitors: red if one is `DOWN`, else yellow if
+one is `WARN` or `PENDING`, else green if one is `UP`, else blue if one is
+in `MAINTENANCE`, else grey (no data). Stricter than the banner, which
+counts WARN and PENDING as up. Each state has its own file
+(`assets/favicon-{up,warn,down,maint,unknown}.svg`) whose content never
+changes, and the page links the one for its state: no browser cache can
+show a stale state, and every page refresh (`auto_refresh`) updates the
+tab. `status_favicon = false` keeps the plain logo (`assets/favicon.svg`,
+unchanged). No JavaScript; the files are in the same place as the style
+sheet, so the CSP (`img-src 'self'`) allows them.
+
 Private pages additionally show: monitor type and target, last error message,
 kinomi self-status (version, uptime, queue length, skipped checks in the last
 24 h, average response time of successful checks over 24 h, render
@@ -1160,6 +1174,7 @@ duration, last log flush).
 {output_dir}/                          URL path (built-in server)
 ├── public/assets/kinomi.css           /assets/kinomi.css
 ├── public/assets/favicon.svg          /assets/favicon.svg
+├── public/assets/favicon-{state}.svg  /assets/favicon-{state}.svg (§8.2: up, warn, down, maint, unknown)
 ├── public/{page}/index.html           /{page}/
 ├── public/{page}/status.json          /{page}/status.json         (§8.6)
 ├── public/{page}/feed.atom            /{page}/feed.atom           (§8.7)
@@ -1167,6 +1182,7 @@ duration, last log flush).
 ├── public/{page}/badge/uptime/{monitor}.svg  /{page}/badge/uptime/{monitor}.svg
 ├── private/assets/kinomi.css          /private/assets/kinomi.css   (if there are private pages)
 ├── private/assets/favicon.svg         /private/assets/favicon.svg
+├── private/assets/favicon-{state}.svg /private/assets/favicon-{state}.svg
 ├── private/{page}/...                 /private/{page}/...        (public = false)
 └── private/_output/{monitor}.txt      /private/_output/{monitor}.txt (§4.8, keep_output)
 ```
@@ -1759,6 +1775,7 @@ enable the timer by default (`--no-auto-update`, `kinomi_auto_update: false`).
 | ✅ **v1.1** | JSON checks for `http` monitors (§4.3) |
 | ✅ **v1.2** | `ping` (§4.7), `command` (§4.8), TLS for `tcp` (§4.4) |
 | ✅ **v1.3** | `domain` (§4.9), `tag` (§4.10) |
+| **v1.4** | favicon with the page's state (§8.2) |
 | later | §4.11 (incl. gap detection), `smtp` notifier, `.deb` packages, uptime-kuma config importer |
 
 ---

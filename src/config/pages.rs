@@ -19,6 +19,8 @@ pub struct Page {
     pub show_incidents: bool,
     #[allow(dead_code)] // badges (M4)
     pub show_badges: bool,
+    /// The favicon shows the page's state as a coloured dot (SPEC.md §8.4).
+    pub status_favicon: bool,
 }
 
 #[derive(Debug)]
@@ -37,6 +39,7 @@ struct PageFile {
     description: Option<String>,
     show_incidents: Option<bool>,
     show_badges: Option<bool>,
+    status_favicon: Option<bool>,
     groups: Vec<GroupFile>,
 }
 
@@ -136,6 +139,7 @@ pub fn parse(id: &str, text: &str, monitors: &[Monitor], p: &mut FileProblems) -
         groups,
         show_incidents: raw.show_incidents.unwrap_or(true),
         show_badges: raw.show_badges.unwrap_or(false),
+        status_favicon: raw.status_favicon.unwrap_or(true),
     })
 }
 
