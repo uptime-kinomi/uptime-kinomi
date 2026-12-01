@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-01
+
+Two new monitor types: `domain` (when a domain registration expires, from
+the registry's RDAP service) and `tag` (one monitor for all monitors with
+a tag, e.g. "the shop" on a public page). Existing configurations work
+unchanged; `command` monitors now also work below a group-writable
+`~/.config` on Debian and Raspberry Pi OS.
+
 ### Added
 
 - `domain` monitors: when the registration of a domain expires, from the
@@ -606,7 +614,8 @@ signing and self-update chain.
   (needs only curl and minisign) verifies, signs and publishes it on the
   maintainer's machine.
 
-[Unreleased]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v0.8.0...v1.0.0
