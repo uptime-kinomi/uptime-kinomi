@@ -14,7 +14,7 @@ use std::time::SystemTime;
 
 use crate::clock;
 
-const MAX_MSG_CHARS: usize = 120;
+pub(crate) const MAX_MSG_CHARS: usize = 120;
 pub(crate) const MAX_VALUE_CHARS: usize = 200;
 /// If writing keeps failing (e.g. disk full), keep at most this many lines.
 const MAX_BUFFERED_LINES: usize = 10_000;

@@ -19,16 +19,9 @@ The members are the monitors with ``tags = ["shop"]``:
 
 On the public page, list the tag monitor instead of its members:
 
-.. code-block:: toml
+.. literalinclude:: /examples/catalog/pages/shop.toml
+   :language: toml
    :caption: pages/shop.toml
-
-   config_version = 1
-   title = "Shop status"
-   public = true
-
-   [[groups]]
-   name = "Shop"
-   monitors = ["shop-all"]
 
 A private page with ``monitors = ["*"]`` still shows every member.
 
@@ -49,11 +42,12 @@ The state
      - All others: ``3 of 3 up``. A member that is PENDING (failed, but
        has retries left) counts as up.
    * - ⚙ MAINTENANCE
-     - Every member is in a maintenance window.
+     - Every member (with a result) is in a maintenance window, or the
+       tag monitor is in one of its own. No notifications then.
 
 Members in a maintenance window, and members that have no result yet,
 do not count (``2 of 2 up, 1 in maintenance``). The message names at most
-three members. Like every message, it is only shown on private pages and
+three members (fewer if their names are long). Like every message, it is only shown on private pages and
 in notifications.
 
 The tag monitor follows its members at once: it is not checked on its
@@ -62,7 +56,8 @@ own, kinomi works out its state whenever a member has a new result. Its
 written down when it does not change, for the history bar on the pages;
 a new message with the same state (a second member DOWN) also waits for
 that. After kinomi starts, the tag monitor waits until every member has a
-result, at most one ``interval``.
+result, at most one ``interval``; after a restart, the members' states
+from before it count.
 
 Which monitors are members
 --------------------------

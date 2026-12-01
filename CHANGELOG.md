@@ -31,8 +31,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   group-writable (umask 002). Group write permission is now accepted for
   the user's private group (the user's primary group, with no other
   members), like Debian's OpenSSH does for `~/.ssh`.
-- The check that kinomi does not run as root asks the system instead of
-  reading `/proc`; without `/proc` it could not tell.
+- The user's UID comes from the system instead of `/proc`. Without `/proc`,
+  the check that kinomi does not run as root could not tell, the default
+  `output_dir` in `/run/user/<uid>` was not found, and every `command`
+  program was refused.
 
 ## [1.2.0] - 2026-11-17
 

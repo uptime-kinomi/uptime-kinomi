@@ -78,18 +78,20 @@ These keys work in every monitor file, before the type's own section
    type = "http"                  # http | tcp | ping | dns | push | command | domain | tag
    name = "My blog"               # shown on pages and in notifications, 1-100 characters
    description = "..."            # optional, shown on private pages only
-   interval = "60s"               # how often to check; at least 10s
-   timeout = "10s"                # give up after this; less than interval
+   interval = "60s"               # how often to check; at least 10s (domain: 1h)
+   timeout = "10s"                # give up after this; less than interval (not push, tag)
    retries = 1                    # failures tolerated before DOWN (0-10)
    notifications = ["phone"]      # notifier IDs (files in notifications/)
    resend_interval = "0s"         # repeat the DOWN notification while down; 0s = never
    enabled = true                 # false: no checks, shown as PAUSED
-   tags = ["web", "family"]       # optional labels, for pages and maintenance windows
+   tags = ["web", "family"]       # optional labels, for pages, maintenance windows and tag monitors
 
 Only ``config_version``, ``type``, ``name`` and the type's section are
 required. Defaults for ``interval``, ``timeout``, ``retries`` and
 ``notifications`` can be set for all monitors at once in the ``[defaults]``
-section of ``kinomi.toml``:
+section of ``kinomi.toml`` (with a few exceptions: ``domain`` monitors
+check every 12 hours, ``push`` monitors have no ``timeout``, ``tag``
+monitors no ``timeout`` or ``retries``):
 
 .. code-block:: toml
    :caption: kinomi.toml

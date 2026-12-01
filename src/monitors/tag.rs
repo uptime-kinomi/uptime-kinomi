@@ -11,6 +11,8 @@ use crate::state::State;
 
 /// Member names in a message, then `...`.
 const MAX_NAMES: usize = 3;
+/// Characters of a message the log keeps (SPEC.md §7.1).
+const MAX_MSG: usize = crate::storage::log::MAX_MSG_CHARS;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -116,26 +118,28 @@ pub fn summarize(members: &[Member]) -> Summary {
             .map(|m| m.name)
             .collect()
     };
-    let list = |names: &[&str]| {
-        let mut text = names[..names.len().min(MAX_NAMES)].join(", ");
-        if names.len() > MAX_NAMES {
-            text.push_str(", ...");
-        }
-        text
+    // The log keeps at most MAX_MSG characters of a message: fewer names
+    // rather than a cut one.
+    let message = |names: &[&str], what: &str| {
+        (0..=names.len().min(MAX_NAMES))
+            .rev()
+            .map(|k| {
+                let mut list = names[..k].join(", ");
+                if k < names.len() {
+                    list.push_str(if k == 0 { "..." } else { ", ..." });
+                }
+                format!("{} of {total} {what}: {list}{suffix}", names.len())
+            })
+            .find(|m| m.chars().count() <= MAX_MSG)
+            .unwrap_or_else(|| format!("{} of {total} {what}{suffix}", names.len()))
     };
     let down = with(State::Down);
     if !down.is_empty() {
-        return Summary::Result(
-            Status::Fail,
-            format!("{} of {total} down: {}{suffix}", down.len(), list(&down)),
-        );
+        return Summary::Result(Status::Fail, message(&down, "down"));
     }
     let warn = with(State::Warn);
     if !warn.is_empty() {
-        return Summary::Result(
-            Status::Warn,
-            format!("{} of {total} warn: {}{suffix}", warn.len(), list(&warn)),
-        );
+        return Summary::Result(Status::Warn, message(&warn, "warn"));
     }
     Summary::Result(Status::Up, format!("{total} of {total} up{suffix}"))
 }
@@ -175,6 +179,18 @@ mod tests {
         assert_eq!(
             summarize(&many),
             result(Status::Fail, "5 of 5 down: a, b, c, ...")
+        );
+        // Never longer than the log keeps: fewer names.
+        let long = "x".repeat(60);
+        let members = [m(&long, State::Down), m(&long, State::Down)];
+        assert_eq!(
+            summarize(&members),
+            result(Status::Fail, &format!("2 of 2 down: {long}, ..."))
+        );
+        let longest = "y".repeat(110);
+        assert_eq!(
+            summarize(&[m(&longest, State::Down)]),
+            result(Status::Fail, "1 of 1 down: ...")
         );
     }
 

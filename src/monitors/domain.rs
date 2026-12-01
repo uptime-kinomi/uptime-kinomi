@@ -87,8 +87,8 @@ pub fn build(file: DomainFile, timeout: Duration, p: &mut FileProblems) -> Optio
             None => {
                 let tld = name.rsplit('.').next().unwrap_or_default();
                 p.error(format!(
-                    "domain: no RDAP server is known for .{tld} (its registry publishes none, \
-                     e.g. .de); set domain.server if it has one"
+                    "domain: no RDAP server is known for .{tld} (check the name; some \
+                     registries publish none, e.g. .de); set domain.server if it has one"
                 ));
                 return None;
             }
@@ -140,7 +140,14 @@ impl Check for DomainCheck {
             .call();
         let mut response = match response {
             Ok(r) => r,
-            Err(e) => return CheckResult::fail(Some(start.elapsed()), error_message(&e)),
+            Err(e) => {
+                let msg = match e {
+                    ureq::Error::TooManyRedirects => "RDAP: too many redirects".into(),
+                    ureq::Error::RequireHttpsOnly(_) => "RDAP: redirect to http".into(),
+                    e => error_message(&e),
+                };
+                return CheckResult::fail(Some(start.elapsed()), msg);
+            }
         };
         match response.status().as_u16() {
             200 => {}
@@ -455,5 +462,28 @@ mod tests {
         let (base, _) = server(response("429 Too Many Requests", ""));
         let check = build_text(&format!("name = \"example.org\"\nserver = \"{base}\"")).unwrap();
         assert_eq!(check.check().msg, "RDAP 429");
+        // A server that keeps redirecting.
+        let loop_to = |base: &str| {
+            response("302 Found", "").replace(
+                "\r\n\r\n",
+                &format!("\r\nLocation: {base}/domain/example.org\r\n\r\n"),
+            )
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let redirect = loop_to(&base);
+        thread::spawn(move || {
+            for stream in listener.incoming().take(5) {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 && line != "\r\n" {
+                    line.clear();
+                }
+                let _ = stream.write_all(redirect.as_bytes());
+            }
+        });
+        let check = build_text(&format!("name = \"example.org\"\nserver = \"{base}\"")).unwrap();
+        assert_eq!(check.check().msg, "RDAP: too many redirects");
     }
 }

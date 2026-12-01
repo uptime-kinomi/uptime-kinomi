@@ -45,7 +45,7 @@ Keywords in this document: **MUST**, **SHOULD**, **MAY** as in RFC 2119.
 - Not a metrics/observability platform (use Prometheus for that; kinomi
   MAY expose a minimal `/metrics`, §9.5).
 - **Linux only.** No Windows or macOS: kinomi relies on Unix permissions and
-  `/proc`, and uses `/run/user/<uid>` and systemd where available (§10). Other Unix systems are
+  Linux system calls (§4.7), and uses `/run/user/<uid>` and systemd where available (§10). Other Unix systems are
   neither built nor tested.
 
 ### Resource targets (Raspberry Pi 1, 50 monitors, 60 s interval)
@@ -73,9 +73,9 @@ pages and 100 badges, over 10 minutes:
 | Term | Meaning |
 |---|---|
 | **Monitor** | One thing being checked, defined by one file in `monitors/`. |
-| **Active monitor** | kinomi actively performs the check (HTTP, TCP, DNS). |
+| **Active monitor** | kinomi actively performs the check (`http`, `tcp`, `dns`, `ping`, `domain`; `command` runs a local program). |
 | **Passive monitor** | Another system calls kinomi (push). kinomi only acknowledges. |
-| **Check** | A single execution of an active monitor, or the evaluation of a push deadline. |
+| **Check** | A single execution of an active monitor, or the evaluation of a push deadline. A `tag` monitor (§4.10) has no checks of its own: it sums up other monitors. |
 | **Notifier** | A notification channel, defined by one file in `notifications/`. |
 | **Page** | A status page, defined by one file in `pages/`. Public or private. |
 | **Incident** | A human-written announcement shown on pages (`incidents/`). |
@@ -207,13 +207,13 @@ type = "http"                 # http | tcp | dns | push | ping | command | domai
 name = "My blog"              # display name, 1-100 characters (HTML-escaped on output)
 description = "..."           # optional, max 1000 characters, shown on private pages only
 interval = "60s"              # min "10s"; domain monitors: default "12h", min "1h" (§4.9)
-timeout = "10s"               # must be < interval, also when inherited from [defaults] (not for push: warns)
+timeout = "10s"               # must be < interval, also when inherited from [defaults] (not for push and tag: warns)
 retries = 1                   # 0-10; failures tolerated: DOWN after retries + 1 in a row (PENDING before)
 notifications = ["phone", "telegram"]   # notifier IDs
 resend_interval = "0s"        # repeat DOWN notification while down; 0 = never
                               # (on time, also across restarts, §5.1)
 enabled = true                # false: not checked, shown as PAUSED
-tags = ["web", "family"]      # optional, usable for page groups; same rules as IDs
+tags = ["web", "family"]      # optional, for page groups, maintenance windows and tag monitors; same rules as IDs
 ```
 
 ### 4.2 States
@@ -566,8 +566,8 @@ slow_warn = "0s"          # WARN if the average round trip is slower than this (
   out calling the system directly. `rustix` (features `net`, `process` and
   `pipe`: safe wrappers of the Linux system calls, no libc on Linux)
   provides the socket here, and the process-group kill and the output pipe
-  for `command` (§4.8; `std::io::pipe` needs Rust 1.87, above the MSRV). It
-  is the one new dependency of 1.2 (with `linux-raw-sys` and `bitflags`),
+  for `command` (§4.8; `std::io::pipe` needs Rust 1.87, above the MSRV);
+  since 1.3 also the user's UID (§10.6). It is the one new dependency of 1.2 (with `linux-raw-sys` and `bitflags`),
   justified in AGENTS.md.
 - Compatibility: a new monitor type, a 1.x minor release (§16).
 
@@ -618,10 +618,10 @@ keep_output = false          # true: keep the output of the last run for downloa
   (`true` stays `true`), and plugins that dispatch on their name work.
 - The program and every directory above it, both as written and resolved,
   must be owned by root or by the user running kinomi and must not be
-  writable by others, nor by a group that has other members (like
-  OpenSSH's `StrictModes`), so no other local user can change what runs,
-  also not through a symlink (`check-config` error). Group write
-  permission is fine for the user's private group, as Debian and
+  writable by group or others (like OpenSSH's `StrictModes`), so no other
+  local user can change what runs, also not through a symlink
+  (`check-config` error). The one exception: group write permission is
+  fine for the user's private group, as Debian and
   Raspberry Pi OS create it (umask 002): the user's primary group, with
   no other members in `/etc/group` and no other user in `/etc/passwd`
   having it as primary group.
@@ -745,8 +745,9 @@ expiry_fail = "7d"        # default; fail when it expires within this time; "0s"
   before every release by `contrib/release/update-rdap.py` into
   `assets/rdap-servers.txt` (only https servers; the longest matching
   suffix wins). kinomi does not download the bootstrap file at run time,
-  so `check-config` knows the server too. `server` overrides it (http or
-  https), e.g. for a registry that is missing from IANA's list.
+  so `check-config` knows the server too. `server` overrides it (an http
+  or https URL of at most 2048 bytes; kinomi adds a missing `/`), e.g.
+  for a registry that is missing from IANA's list.
 - Some registries publish no RDAP server (e.g. `.de`, `.eu`, `.ch`, `.at`,
   `.io` as of 2026-11): `check-config` error `no RDAP server is known for
   .de` unless `server` is set. Others answer without an expiry date
@@ -777,7 +778,8 @@ expiry_fail = "7d"        # default; fail when it expires within this time; "0s"
 | FAIL | `expires 2026-12-03, in 4 days` (within `expiry_fail`; `in 1 day`, `within a day`), `expired 2026-11-20` |
 | FAIL | `status: redemption period`, `status: pending delete`, `status: client hold`, `status: server hold` |
 | FAIL | `no expiry date` (the answer has no expiration event), `RDAP: invalid answer`, `RDAP: answer too large`, `RDAP: read failed` |
-| FAIL | `domain not found` (HTTP 404), `RDAP 429` (other HTTP statuses likewise), and the connection errors of `http` (`timeout`, `host not found`, `TLS ...`) |
+| FAIL | `domain not found` (HTTP 404), `RDAP 429` (other HTTP statuses likewise), `RDAP: too many redirects`, `RDAP: redirect to http` |
+| FAIL | the connection errors of `http`: `timeout`, `host not found`, `connection refused`, `TLS ...`, `invalid HTTP response`, `request failed` |
 
 - Compatibility: a new monitor type, a 1.x minor release (§16). The
   built-in server list may change with every release.
@@ -805,20 +807,29 @@ its web server, database and payment API.
   `DOWN` if a member is `DOWN`, else `WARN` if a member is `WARN`, else
   `UP` (`PENDING` counts as up, §4.2). Members without a result yet
   (`UNKNOWN`) and members inside a maintenance window (§14.2) do not
-  count. If every member with a result is in maintenance, the tag
-  monitor's result is `MAINT` (`msg="all in maintenance"`).
+  count. While every member with a result is in maintenance, the tag
+  monitor is in maintenance too: it is shown as `MAINTENANCE` (since the
+  earliest of those windows began), its results are `MAINT`
+  (`msg="all in maintenance"`) and it sends no notifications, as inside
+  a window of its own (§14.2).
 - **Not polled:** the event loop computes the summary whenever a member's
   result comes in (and at least every 0.5 s), and logs it as the tag
-  monitor's result at once when its state changes, else every `interval`
-  (so a new message with the same state, e.g. a second member DOWN, waits
-  until then). After kinomi starts, it waits until every member has a
-  result, at most one `interval`. So it changes state together with its
+  monitor's result at once when its state changes (also right after a
+  maintenance window, when the summary differs from the state kept
+  through the window), else every `interval` (so a new message with the
+  same state, e.g. a second member DOWN, waits until then). After kinomi
+  starts, it waits until every member has a result, at most one
+  `interval`; a state restored from before the restart (§4.2) counts as a
+  result. So it changes state together with its
   members, has its own heartbeat bar, uptime, incidents and
   notifications, and needs no queue or worker. Results have no latency.
 - `retries` is always 0 (the members have their own); `timeout` has no
-  effect. Setting either in the tag monitor's file warns; `[defaults]`
-  does not apply to them.
-- **Messages** name members by `name`, at most three, then `...`. Like all
+  effect. Setting either in the tag monitor's file warns, and
+  `[defaults] retries` and `timeout` do not apply. `interval` defaults to
+  `[defaults] interval` as usual.
+- **Messages** name members by `name`, at most three, then `...`; fewer
+  names if the message would be longer than the 120 characters the log
+  keeps (§7.1), `1 of 1 down: ...` if not even one fits. Like all
   messages they are only on private pages and in notifications, never on
   public pages (§8.2), so a public page shows the state of the tag monitor
   but not which member failed.
@@ -981,8 +992,8 @@ Planned later: `smtp` (email), `matrix`, `pushover`, `signal` (via signal-cli RE
   equally often, no monitor starves, and runs plus skips always add up to the
   elapsed intervals.
 - A check that is still running when its next one is due is never started twice.
-- Push monitors do not use the queue; their deadlines are evaluated by the
-  event loop (every 500 ms, cheap).
+- Push and tag monitors do not use the queue; push deadlines and tag
+  summaries are evaluated by the event loop (every 500 ms, cheap).
 - Queue length, skip counts and the average response time are exposed on
   private pages and `/metrics` (refreshed with the pages, so up to 10
   minutes old when nothing else changes).
@@ -1519,8 +1530,9 @@ therefore use exactly the same directories and, from the same
 `/run/user/<uid>` is created by systemd-logind. With lingering
 (`loginctl enable-linger`, done by `contrib/install.sh`) it exists from boot
 to shutdown, with or without a login; otherwise only while the user is
-logged in. The UID is read from `/proc/self/status`, so the result is the
-same in a service and in a login shell. kinomi creates missing directories
+logged in. The UID comes from the system (`getuid`), not from
+`$XDG_RUNTIME_DIR`, so the result is the same in a service and in a login
+shell. kinomi creates missing directories
 with mode `0700` (`0750` for `output_dir`). `check-config` and the start
 message of `run` print all directories.
 
@@ -1541,8 +1553,9 @@ message of `run` print all directories.
 - Alternative without systemd or lingering: a crontab entry
   `@reboot ~/.local/bin/uptime-kinomi run`.
 
-**Root is discouraged:** `run` with UID 0 (read from `/proc/self/status`,
-no `unsafe` needed) prints a warning recommending a dedicated user.
+**Root is discouraged:** `run` with effective UID 0 (`geteuid` through
+`rustix`, no `unsafe` needed) prints a warning recommending a dedicated
+user.
 
 **Features that need a system setting** are optional and documented with
 the least privilege needed: ICMP `ping` needs the kernel setting

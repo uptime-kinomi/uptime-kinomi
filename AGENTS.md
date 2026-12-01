@@ -45,7 +45,7 @@ src/
 ├── fuzzing.rs             entry points of the fuzz targets (see fuzz/README.md)
 ├── health.rs              liveness of dispatcher and event loop for /healthz
 ├── testutil.rs            temporary directories for tests
-├── run.rs                 the service: event loop, notifications, push deadlines, maintenance; rebuild-state
+├── run.rs                 the service: event loop, notifications, push deadlines, tag summaries, maintenance; rebuild-state
 ├── config/                loading + validation of all TOML files
 │   ├── mod.rs             directory walk, problems, cross-file checks
 │   ├── global.rs          kinomi.toml
@@ -114,8 +114,9 @@ testdata/                  generated test vectors and old releases' data (with t
    - unit tests in the same file, against local `TcpListener` servers.
 2. In `src/monitors/mod.rs`: `pub mod <type>;`, a variant to `Kind` and its
    `Kind::name` arm, an `Option<<Type>File>` field to `MonitorFile`, the
-   field in the "which table is present" list, and the parameter and arm in
-   `build_check`. The compiler points to every place you missed.
+   field in the "which table is present" list, a field in the `Tables`
+   struct (and its line where `parse` fills it), and an arm in
+   `build_check`. The compiler points to most places you missed.
 3. Document the type in SPEC.md §4 and in a page in `docs/monitors/`, with
    its examples as files in `docs/examples/catalog/monitors/` (checked by
    `cargo test`).
@@ -149,8 +150,8 @@ Dependencies in use:
 Done in-house instead of with a crate (small, tested, no extra
 dependencies): base64 variants, JSON writing for notifications, the DNS
 client, X.509 `notAfter` reading, UTC date conversion, the JSON parser of
-the http monitor's JSON checks (`monitors/json.rs`, fuzzed against
-`serde_json`).
+the http monitor's JSON checks and of RDAP answers (`monitors/json.rs`,
+fuzzed against `serde_json`).
 
 Not allowed: async runtimes (`tokio`, `async-std`), template engines, web
 frameworks, logging frameworks with heavy dependency trees, anything requiring

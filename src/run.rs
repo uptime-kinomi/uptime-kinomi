@@ -232,7 +232,7 @@ pub fn run(mut config: Config) -> Result<(), String> {
         }
         let now = Instant::now();
         service.check_push_deadlines(now);
-        service.update_tags(now);
+        service.update_tags(now, SystemTime::now());
         service.send_due_reminders(clock::unix_seconds(SystemTime::now()));
         if now >= next_flush {
             if let Some(jump) = jumps.check(SystemTime::now(), now) {
@@ -636,7 +636,23 @@ impl Service {
     }
 
     /// Start of the earliest maintenance window `monitor` is in at `t`.
+    /// A tag monitor is also in maintenance while every member with a
+    /// result is (SPEC.md §4.10), since the earliest of their windows.
     fn maintenance_start(&self, monitor: usize, t: i64) -> Option<i64> {
+        let own = self.window_start(monitor, t);
+        if own.is_some() || self.tag_members[monitor].is_empty() {
+            return own;
+        }
+        let starts: Option<Vec<i64>> = self.tag_members[monitor]
+            .iter()
+            .filter(|&&j| self.states[j].state != State::Unknown)
+            .map(|&j| self.window_start(j, t))
+            .collect();
+        starts?.into_iter().min()
+    }
+
+    /// Start of the earliest of `monitor`'s own maintenance windows at `t`.
+    fn window_start(&self, monitor: usize, t: i64) -> Option<i64> {
         self.maintenance
             .iter()
             .filter(|w| w.monitors.contains(&monitor))
@@ -714,8 +730,8 @@ impl Service {
     /// Tag monitors: log the summary of their members at once when its
     /// state changes, else every `interval` (SPEC.md §4.10). After a
     /// start, wait for a result of every member, at most one interval.
-    fn update_tags(&mut self, now: Instant) {
-        let t = clock::unix_seconds(SystemTime::now());
+    fn update_tags(&mut self, now: Instant, time: SystemTime) {
+        let t = clock::unix_seconds(time);
         for i in 0..self.monitors.len() {
             if self.tag_members[i].is_empty() {
                 continue;
@@ -725,21 +741,33 @@ impl Service {
                 .map(|&j| Member {
                     name: &self.monitors[j].name,
                     state: self.states[j].state,
-                    maintenance: self.in_maintenance(j, t),
+                    maintenance: self.window_start(j, t).is_some(),
                 })
                 .collect();
             let settling = now < self.started + self.monitors[i].interval
                 && members.iter().any(|m| m.state == State::Unknown);
             let summary = summarize(&members);
             let due = self.tag_next[i].is_none_or(|next| now >= next);
-            let changed = self.tag_logged[i]
-                .as_ref()
-                .is_none_or(|last| !last.same_state(&summary));
+            // Outside maintenance, against the state itself: results inside
+            // a window (its own, or all members') leave it alone, so it may
+            // differ from the summary logged last.
+            let changed = match &summary {
+                Summary::Result(status, _) if !self.in_maintenance(i, t) => {
+                    self.states[i].state
+                        != match status {
+                            crate::monitors::Status::Up => State::Up,
+                            crate::monitors::Status::Warn => State::Warn,
+                            crate::monitors::Status::Fail => State::Down,
+                        }
+                }
+                _ => self.tag_logged[i]
+                    .as_ref()
+                    .is_none_or(|last| !last.same_state(&summary)),
+            };
             if summary == Summary::Unknown || settling || !(changed || due) {
                 continue;
             }
             self.tag_next[i] = Some(now + self.monitors[i].interval);
-            let time = SystemTime::now();
             let result = |status, msg: &str| CheckResult {
                 status,
                 latency: None,
@@ -748,7 +776,8 @@ impl Service {
             };
             match &summary {
                 Summary::Result(status, msg) => self.process(i, &result(*status, msg), time),
-                Summary::Maintenance => self.process_maintenance(
+                // In maintenance by its members (maintenance_start): MAINT.
+                Summary::Maintenance => self.process(
                     i,
                     &result(crate::monitors::Status::Up, "all in maintenance"),
                     time,
@@ -1206,17 +1235,17 @@ mod tests {
         assert_eq!(service.tag_members[t], [a, b]);
         let start = service.started;
         // Nothing known yet: nothing logged.
-        service.update_tags(start);
+        service.update_tags(start, SystemTime::now());
         assert_eq!(service.histories["t"].last_check, None);
         let now = SystemTime::now();
         let up = CheckResult::up(Duration::from_millis(5), "ok");
         let refused = CheckResult::fail(None, "connection refused");
         // After the start, it waits for every member (at most an interval).
         service.apply(a, &up, now);
-        service.update_tags(start);
+        service.update_tags(start, now);
         assert_eq!(service.histories["t"].last_check, None);
         service.apply(b, &refused, now);
-        service.update_tags(start);
+        service.update_tags(start, now);
         // At once, without retries of its own.
         assert_eq!(service.states[t].state, State::Down);
         assert_eq!(service.histories["t"].last_msg, "1 of 2 down: API");
@@ -1224,16 +1253,16 @@ mod tests {
         // the message changes.
         let next = service.tag_next[t];
         service.apply(a, &refused, now);
-        service.update_tags(start + Duration::from_secs(30));
+        service.update_tags(start + Duration::from_secs(30), now);
         assert_eq!(service.tag_next[t], next);
         assert_eq!(service.histories["t"].last_msg, "1 of 2 down: API");
-        service.update_tags(start + Duration::from_secs(61));
+        service.update_tags(start + Duration::from_secs(61), now);
         assert_eq!(service.tag_next[t], Some(start + Duration::from_secs(121)));
         assert_eq!(service.histories["t"].last_msg, "2 of 2 down: Shop, API");
         // A new state: at once.
         service.apply(a, &up, now);
         service.apply(b, &up, now);
-        service.update_tags(start + Duration::from_secs(62));
+        service.update_tags(start + Duration::from_secs(62), now);
         assert_eq!(service.states[t].state, State::Up);
         assert_eq!(service.histories["t"].last_msg, "2 of 2 up");
     }
@@ -1248,9 +1277,9 @@ mod tests {
             &CheckResult::up(Duration::from_millis(5), "ok"),
             SystemTime::now(),
         );
-        service.update_tags(start + Duration::from_secs(59));
+        service.update_tags(start + Duration::from_secs(59), SystemTime::now());
         assert_eq!(service.histories["t"].last_check, None);
-        service.update_tags(start + Duration::from_secs(60));
+        service.update_tags(start + Duration::from_secs(60), SystemTime::now());
         assert_eq!(service.states[t].state, State::Up);
         assert_eq!(service.histories["t"].last_msg, "1 of 1 up");
     }
@@ -1271,5 +1300,59 @@ mod tests {
             all.contains("retries has no effect on tag monitors"),
             "{all}"
         );
+    }
+
+    #[test]
+    fn tag_monitor_and_maintenance() {
+        let dir = TestDir::new("run-tag-maint");
+        let now = SystemTime::now();
+        let window = |monitors: &str| {
+            format!(
+                "config_version = 1\ntitle = \"w\"\nmonitors = [{monitors}]\n\
+                 schedule = \"once\"\nstart = \"{}\"\nduration = \"2h\"\n",
+                clock::format_rfc3339(now - Duration::from_secs(3600)).trim_end_matches('Z')
+            )
+        };
+        let up = CheckResult::up(Duration::from_millis(5), "ok");
+        let refused = CheckResult::fail(None, "connection refused");
+        let in_window = clock::unix_seconds(now);
+        let after = now + Duration::from_secs(2 * 3600);
+
+        // Every member in maintenance: the tag monitor too, whatever it
+        // was before.
+        dir.write("maintenance/w.toml", &window("\"a\", \"b\""));
+        let (mut service, [a, b, t]) = tag_service(&dir);
+        let start = service.started;
+        // Without results, the members are not counted.
+        assert_eq!(service.maintenance_start(t, in_window), None);
+        service.apply(a, &refused, now);
+        service.apply(b, &up, now);
+        let ws = service.maintenance_start(a, in_window);
+        assert!(ws.is_some());
+        service.update_tags(start, now);
+        assert_eq!(service.maintenance_start(t, in_window), ws);
+        assert_eq!(service.histories["t"].last_msg, "all in maintenance");
+        assert_eq!(service.states[t].state, State::Unknown);
+        drop(service);
+
+        // Its own window: results are MAINT, and right after the window the
+        // state follows the members at once (not after its interval).
+        dir.write("maintenance/w.toml", &window("\"t\""));
+        let (mut service, [a, b, t]) = tag_service(&dir);
+        let start = service.started;
+        service.apply(a, &up, now);
+        service.apply(b, &up, now);
+        service.update_tags(start, now);
+        assert_eq!(service.histories["t"].last_msg, "2 of 2 up");
+        assert_eq!(service.states[t].state, State::Unknown, "MAINT leaves it");
+        // A member fails inside the window: logged as MAINT.
+        service.apply(b, &refused, now);
+        service.update_tags(start + Duration::from_secs(1), now);
+        assert_eq!(service.histories["t"].last_msg, "1 of 2 down: API");
+        assert_eq!(service.states[t].state, State::Unknown);
+        // The same summary after the window: DOWN at once.
+        service.update_tags(start + Duration::from_secs(2), after);
+        assert_eq!(service.states[t].state, State::Down);
+        assert_eq!(service.histories["t"].last_msg, "1 of 2 down: API");
     }
 }

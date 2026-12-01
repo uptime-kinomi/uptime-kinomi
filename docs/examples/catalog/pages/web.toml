@@ -1,4 +1,5 @@
-# A public page for the customers of the shop, with badges for a README.
+# A public page with the parts of the shop, with badges for a README.
+# (For the customers, pages/shop.toml shows the shop as one line.)
 config_version = 1
 title = "Shop status"
 public = true

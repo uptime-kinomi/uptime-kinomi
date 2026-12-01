@@ -153,7 +153,9 @@ kinomi remembers which monitors were DOWN and does not notify again.
 How checks are scheduled
 ------------------------
 
-Every monitor is checked on a fixed grid: every ``interval``. The first
+Every monitor is checked on a fixed grid: every ``interval`` (except
+``push`` monitors, which wait to be called, and ``tag`` monitors, which
+follow other monitors). The first
 checks are spread over the first 10 seconds after startup, so that not all
 checks run at once. Four checks can run at the same time (``workers`` in
 ``kinomi.toml``). If a slow Pi cannot keep up, kinomi skips checks fairly,

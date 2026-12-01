@@ -114,6 +114,9 @@ Messages you may see
    * - ``no expiry date``
      - The registry's answer has no expiry date; this registry cannot be
        watched this way.
-   * - ``RDAP 429``, ``RDAP 503``, ``timeout``
+   * - ``RDAP 429``, ``RDAP 503``, ``timeout``, ``connection refused``
      - The registry's server refused or did not answer; usually
        temporary.
+   * - ``RDAP: too many redirects``, ``RDAP: redirect to http``
+     - The server sent kinomi elsewhere more than three times, or from
+       https to an unencrypted http address.

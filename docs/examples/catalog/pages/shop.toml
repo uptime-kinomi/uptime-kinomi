@@ -1,0 +1,9 @@
+# A public page for the customers of the shop: one line for the whole shop
+# (the tag monitor shop-all), not its web server, API and database.
+config_version = 1
+title = "Is the shop up?"
+public = true
+
+[[groups]]
+name = "Shop"
+monitors = ["shop-all"]
