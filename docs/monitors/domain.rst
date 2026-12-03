@@ -21,9 +21,32 @@ It reports:
   registry reports that the domain is about to be deleted or switched off
   (``status: redemption period``, ``status: client hold``, ...).
 
-Most registrars renew automatically, so the expiry date usually moves on
-by a year shortly before it is reached: then the monitor never warns.
-If it does warn, check the renewal at your registrar.
+If it warns, check the renewal at your registrar.
+
+Auto-renewal
+------------
+
+Whether a domain renews automatically is a setting in your account at the
+registrar. Neither the registry nor the registrar publishes it, in RDAP or
+in whois, so kinomi cannot see it: check it in the registrar's interface.
+
+With auto-renewal, the expiry date often moves on by a year only when it
+is reached, or a few days before. For ``.com`` and many other top-level
+domains, the registry renews every domain on its expiry date and the
+registrar then has some weeks to keep it or give it up. So the default
+warnings (30 and 7 days) would come every year although nothing is
+wrong. For such a domain, warn in the last week and fail only when it
+has really expired:
+
+.. literalinclude:: /examples/catalog/monitors/domain-auto-renew.toml
+   :language: toml
+   :caption: monitors/domain-auto-renew.toml
+
+If the renewal fails (an expired credit card), either the date does not
+move on and the monitor fails on the expiry date, or the registrar gives
+the domain up in the weeks after it and the registry shows ``redemption
+period``: the monitor fails then, while there is still time (usually 30
+days) to restore the domain at the registrar.
 
 Which name?
 -----------

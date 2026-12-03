@@ -1,0 +1,13 @@
+# A domain with auto-renewal at the registrar: the expiry date often moves
+# on only when it is reached, so the default warnings (30 and 7 days)
+# would come every year. This warns in the last week and fails only if
+# the domain really expired or is about to be deleted.
+config_version = 1
+type = "domain"
+name = "example.com registration"
+retries = 0
+
+[domain]
+name = "example.com"
+expiry_warn = "7d"             # a heads-up in the last week
+expiry_fail = "0s"             # fail only once it has expired (or on redemption, pending delete, hold)
