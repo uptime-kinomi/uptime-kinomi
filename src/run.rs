@@ -900,7 +900,7 @@ impl Service {
         );
         eprintln!(
             "warning: uptime-kinomi was not running for {} ({}), from {from} until {until}",
-            render::html::human_duration(seconds),
+            gap::duration(seconds),
             gap.reason
         );
         let message = Arc::new(Message {
@@ -1593,18 +1593,18 @@ mod tests {
         let job = jobs.try_recv().unwrap();
         assert_eq!(job.message.kind, notifiers::Kind::Gap);
         assert_eq!(job.message.monitor_id, "");
+        // 3 h, give or take the seconds the test takes (slow under QEMU).
         let seconds = job.message.down_for.unwrap();
         assert!(
-            (3 * 3600 - 5..=3 * 3600 + 5).contains(&seconds),
+            (3 * 3600 - 30..=3 * 3600 + 30).contains(&seconds),
             "{seconds}"
         );
         let text = job.message.text();
-        assert!(
-            text.starts_with(
-                "GAP: kinomi on testhost was not running for 3 h (power loss or crash) until "
-            ),
-            "{text}"
+        let expected = format!(
+            "GAP: kinomi on testhost was not running for {} (power loss or crash) until ",
+            gap::duration(seconds)
         );
+        assert!(text.starts_with(&expected), "{text}");
         // Measured once.
         service.check_gap(true);
         assert!(jobs.try_recv().is_err());

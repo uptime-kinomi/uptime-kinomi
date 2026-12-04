@@ -94,6 +94,21 @@ pub fn hostname() -> String {
         .unwrap_or_else(|| "this system".into())
 }
 
+/// The length of a gap, more exact than the pages' durations: `45 s`,
+/// `14 min`, `2 h 28 min`, `3 d 4 h`.
+pub fn duration(secs: i64) -> String {
+    let secs = secs.max(0);
+    let (d, h, m) = (secs / 86400, secs % 86400 / 3600, secs % 3600 / 60);
+    match secs {
+        0..=119 => format!("{secs} s"),
+        120..=3599 => format!("{m} min"),
+        3600..=86_399 if m == 0 => format!("{h} h"),
+        3600..=86_399 => format!("{h} h {m} min"),
+        _ if h == 0 => format!("{d} d"),
+        _ => format!("{d} d {h} h"),
+    }
+}
+
 /// A gap: kinomi did not run from `from` until `until` (Unix seconds).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Gap {
@@ -191,5 +206,16 @@ mod tests {
         // A clock behind the last entry: no gap.
         assert_eq!(measure(last, 999_000 * 1000, Duration::ZERO), None);
         assert!(!hostname().is_empty());
+        for (secs, text) in [
+            (45, "45 s"),
+            (130, "2 min"),
+            (3600, "1 h"),
+            (8880, "2 h 28 min"),
+            (10_799, "2 h 59 min"),
+            (86_400 * 3 + 4 * 3600 + 59, "3 d 4 h"),
+            (86_400 * 2, "2 d"),
+        ] {
+            assert_eq!(duration(secs), text);
+        }
     }
 }

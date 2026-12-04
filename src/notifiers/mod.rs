@@ -95,7 +95,7 @@ impl Message {
             return format!(
                 "GAP: {} was not running for {} ({}) until {}",
                 self.monitor_name,
-                human_duration(self.down_for.unwrap_or(0)),
+                crate::gap::duration(self.down_for.unwrap_or(0)),
                 self.detail,
                 self.local_time
             );
