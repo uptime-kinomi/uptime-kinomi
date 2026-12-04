@@ -75,6 +75,17 @@ rest are the defaults:
    * - ``[heartbeat] interval``
      - ``"60s"``
      - Pause between heartbeats (at least 10s).
+   * - ``[time] ntp_server``
+     - none
+     - Time server to check the clock with once after the start
+       (:doc:`/operations/gaps`).
+   * - ``[gaps] alert_after``
+     - (required in ``[gaps]``)
+     - Report when kinomi was not running at least this long (at least
+       ``"2m"``; :doc:`/operations/gaps`).
+   * - ``[gaps] notifications``
+     - ``[defaults] notifications``
+     - Notifier IDs for the ``gap`` message.
    * - ``[defaults] ...``
      -
      - ``interval``, ``timeout``, ``retries``, ``notifications`` for all

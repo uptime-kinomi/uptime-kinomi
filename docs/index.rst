@@ -90,6 +90,7 @@ change.
    operations/updates
    operations/logs-and-data
    operations/two-pis
+   operations/gaps
    operations/backup-and-move
    operations/troubleshooting
 

@@ -2,6 +2,7 @@
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -21,6 +22,23 @@ pub struct Global {
     pub heartbeat: Option<Heartbeat>,
     pub defaults: Defaults,
     pub commands: Commands,
+    pub time: Time,
+    pub gaps: Option<Gaps>,
+}
+
+/// `[time]` (SPEC.md §10.1).
+#[derive(Debug, Default)]
+pub struct Time {
+    /// Asked once after the start how far the system clock is off (SNTP).
+    pub ntp_server: Option<String>,
+}
+
+/// `[gaps]` (SPEC.md §10.7): report when kinomi was not running.
+#[derive(Debug)]
+pub struct Gaps {
+    pub alert_after: Duration,
+    /// Notifier IDs; default `[defaults] notifications`.
+    pub notifications: Vec<String>,
 }
 
 /// `[commands]`: what `command` monitors may run (SPEC.md §4.8).
@@ -141,6 +159,22 @@ struct GlobalFile {
     defaults: DefaultsFile,
     #[serde(default)]
     commands: CommandsFile,
+    #[serde(default)]
+    time: TimeFile,
+    gaps: Option<GapsFile>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TimeFile {
+    ntp_server: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GapsFile {
+    alert_after: Dur,
+    notifications: Option<Vec<String>>,
 }
 
 #[derive(Default, Deserialize)]
@@ -213,6 +247,9 @@ struct DefaultsFile {
 // ---- validation ----------------------------------------------------------
 
 pub const MIN_INTERVAL: Dur = Dur::secs(10);
+/// A restart takes seconds, and the last log entry may be up to
+/// `flush_interval` old after a power loss.
+pub const MIN_GAP: Dur = Dur::secs(120);
 
 fn commands(raw: CommandsFile, config_dir: &Path, p: &mut super::FileProblems) -> Commands {
     let output_max_bytes = raw.output_max_bytes.unwrap_or(DEFAULT_OUTPUT_MAX);
@@ -482,6 +519,28 @@ pub fn parse(
 
     let commands = commands(raw.commands, config_dir, &mut p);
 
+    let time = Time {
+        ntp_server: raw.time.ntp_server.map(|s| s.trim().to_string()),
+    };
+    if time
+        .ntp_server
+        .as_deref()
+        .is_some_and(|s| !is_valid_hostname(s))
+    {
+        p.error("time.ntp_server must be a host name or IP address, e.g. \"pool.ntp.org\"");
+    }
+    let gaps = raw.gaps.map(|g| {
+        if g.alert_after < MIN_GAP {
+            p.error(format!("gaps.alert_after must be at least {MIN_GAP}"));
+        }
+        Gaps {
+            alert_after: g.alert_after.0,
+            notifications: g
+                .notifications
+                .unwrap_or_else(|| defaults.notifications.clone()),
+        }
+    });
+
     Some(Global {
         server,
         pages,
@@ -490,6 +549,8 @@ pub fn parse(
         heartbeat,
         defaults,
         commands,
+        time,
+        gaps,
     })
 }
 

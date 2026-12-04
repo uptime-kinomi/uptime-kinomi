@@ -41,6 +41,13 @@ timeout = "10s"
 retries = 1
 notifications = ["phone"]                  # example; default [] (none)
 
+[time]
+ntp_server = "pool.ntp.org"                # example: check the clock after the start; default none
+
+[gaps]                                     # example: report when kinomi was not running; default off
+alert_after = "15m"
+notifications = ["phone"]                  # default: [defaults] notifications
+
 [commands]                                 # what command monitors may run; default: nothing
 # allow = ["/usr/lib/nagios/plugins/", "checks/backup-age.sh"]   # example
 output_max_bytes = 65536                   # limit of a kept output file (keep_output)

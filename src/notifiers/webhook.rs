@@ -59,14 +59,17 @@ fn body(format: Format, m: &Message) -> String {
     match format {
         Format::Json => {
             let time = m.utc_time();
-            let mut fields = vec![
-                ("event", Json::Str(m.kind.name())),
-                ("monitor", Json::Str(&m.monitor_id)),
+            let mut fields = vec![("event", Json::Str(m.kind.name()))];
+            // Not for "gap": it is about kinomi, not a monitor.
+            if !m.monitor_id.is_empty() {
+                fields.push(("monitor", Json::Str(&m.monitor_id)));
+            }
+            fields.extend([
                 ("name", Json::Str(&m.monitor_name)),
                 ("detail", Json::Str(&m.detail)),
                 ("time", Json::Str(&time)),
-            ];
-            // Only for "up" (how long it was down) and "reminder".
+            ]);
+            // For "up" (how long it was down), "reminder" and "gap".
             if let Some(d) = m.down_for {
                 fields.push(("down_for_s", Json::Num(d)));
             }

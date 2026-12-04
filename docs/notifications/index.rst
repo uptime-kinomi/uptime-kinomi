@@ -76,6 +76,11 @@ What you get notified about
    * - ``reminder``
      - It is still DOWN after the monitor's ``resend_interval``.
      - ``STILL DOWN: My blog (timeout) for 6 h at ...``
+   * - ``gap``
+     - kinomi itself was not running (Pi off, power cut), with
+       ``[gaps]`` in ``kinomi.toml`` (:doc:`/operations/gaps`).
+     - ``GAP: kinomi on raspberrypi was not running for 2 h 28 min (power
+       loss or crash) until ...``
 
 Times are in the time zone of ``kinomi.toml`` (``[pages] timezone``). The
 text only contains kinomi's own summary, never anything the checked server
@@ -143,7 +148,7 @@ Common keys
 
    config_version = 1
    type = "ntfy"                  # ntfy | gotify | telegram | webhook
-   events = ["down", "up", "warn", "reminder"]
+   events = ["down", "up", "warn", "reminder", "gap"]
 
 Then the section of the type (``[ntfy]``, ``[gotify]``, ...), described on
 the pages above. Their URLs may be ``http://`` (e.g. a server in your LAN)

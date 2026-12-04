@@ -13,6 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   state, so browser caches never show a stale one, and each page refresh
   updates the tab. Page option `status_favicon` (default `true`; `false`
   for the plain logo).
+- Gap detection: with `[gaps] alert_after` in `kinomi.toml`, kinomi
+  reports when it was not running (Pi off, power loss, crash, stopped) for
+  at least that long, as a new `gap` notification and `event=GAP` in the
+  log. The gap is measured once the clock can be trusted: after an answer
+  of the new `[time] ntp_server` (a small SNTP client; the offset is
+  logged as `event=CLOCK_CHECK`, the clock is never set), after
+  systemd-timesyncd synchronized it, or 15 minutes after the boot.
+  Notifier files with an explicit `events` list need `"gap"` added. New
+  fuzz target `ntp`.
 
 ### Changed
 

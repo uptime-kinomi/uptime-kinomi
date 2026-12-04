@@ -59,13 +59,14 @@ impl Target for Ntfy {
     fn send(&self, agent: &ureq::Agent, m: &Message) -> Result<(), String> {
         // Default priorities: high for problems, normal otherwise.
         let priority = self.priority.unwrap_or(match m.kind {
-            Kind::Down | Kind::Reminder => 4,
+            Kind::Down | Kind::Reminder | Kind::Gap => 4,
             Kind::Up | Kind::Warn => 3,
         });
         let tag = match m.kind {
             Kind::Down | Kind::Reminder => "red_circle",
             Kind::Up => "green_circle",
             Kind::Warn => "yellow_circle",
+            Kind::Gap => "warning",
         };
         let (title, text) = (m.title(), m.text());
         let body = json(&[

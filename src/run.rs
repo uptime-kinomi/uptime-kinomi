@@ -15,6 +15,7 @@ use crate::clock::{self, JumpDetector};
 use crate::config::Config;
 use crate::config::incidents::Incident;
 use crate::config::maintenance::Maintenance;
+use crate::gap::{self, LastRun};
 use crate::history::History;
 use crate::monitors::tag::{Member, Summary, summarize};
 use crate::monitors::{CheckResult, Kind, Monitor};
@@ -31,6 +32,9 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Pages are re-rendered at least this often even if nothing changed, so
 /// "last updated" and durations stay current.
 const RENDER_AT_LEAST_EVERY: Duration = Duration::from_secs(600);
+
+/// A clock this far off the NTP server is reported on stderr.
+const CLOCK_WARN_MS: i64 = 10_000;
 
 /// A WARN notification is sent at most this often per monitor.
 const WARN_EVERY: i64 = 86400;
@@ -63,6 +67,19 @@ struct Service {
     /// even if unchanged.
     tag_logged: Vec<Option<Summary>>,
     tag_next: Vec<Option<Instant>>,
+    /// `[gaps]`: reporting when kinomi was not running (SPEC.md §10.7).
+    gaps: Option<GapWatch>,
+}
+
+struct GapWatch {
+    alert_after: Duration,
+    notifications: Vec<String>,
+    /// "kinomi on <host name>"
+    name: String,
+    /// The end of the previous run, until the gap since then is measured.
+    last: Option<LastRun>,
+    /// Waiting for the answer of `[time] ntp_server`.
+    wait_ntp: bool,
 }
 
 /// What the first deadline of a push monitor after a start is based on.
@@ -100,6 +117,16 @@ pub fn run(mut config: Config) -> Result<(), String> {
     let state_interval = g.storage.state_interval.0;
     let (workers, max_queue) = (g.scheduler.workers as usize, g.scheduler.max_queue as usize);
     let log_dir = g.storage.log_dir.clone();
+    // Before this run writes anything (and before old files are removed).
+    let last_run = g.gaps.as_ref().and_then(|_| gap::last_run(&log_dir));
+    let ntp_server = g.time.ntp_server.clone();
+    let gaps = g.gaps.as_ref().map(|gaps| GapWatch {
+        alert_after: gaps.alert_after,
+        notifications: gaps.notifications.clone(),
+        name: format!("kinomi on {}", gap::hostname()),
+        last: last_run,
+        wait_ntp: ntp_server.is_some(),
+    });
     let data_dir = g.storage.data_dir.clone();
     let config_dir = config.dir.clone();
     let render_interval = g.pages.render_interval.0;
@@ -147,6 +174,7 @@ pub fn run(mut config: Config) -> Result<(), String> {
         maintenance.clone(),
     )?;
     service.auth = server_options.as_ref().and_then(|o| o.auth.clone());
+    service.gaps = gaps;
     if !notifier_list.is_empty() {
         let (job_tx, job_rx) = mpsc::channel();
         notifiers::spawn(notifier_list, job_rx, tx.clone());
@@ -208,6 +236,9 @@ pub fn run(mut config: Config) -> Result<(), String> {
     if let Some((url, interval)) = heartbeat {
         crate::heartbeat::spawn(url, interval, tx.clone());
     }
+    if let Some(server) = ntp_server {
+        spawn_clock_check(server, tx.clone());
+    }
 
     let scheduler = Scheduler::start(
         service.monitors.clone(),
@@ -243,6 +274,7 @@ pub fn run(mut config: Config) -> Result<(), String> {
                 service.correct_push_deadlines();
             }
             service.flush();
+            service.check_gap(false);
             next_flush = now + flush_interval;
         }
         if now >= next_state_save {
@@ -482,6 +514,7 @@ impl Service {
             maintenance,
             auth: None,
             last_flush: None,
+            gaps: None,
             tag_logged: vec![None; tag_members.len()],
             tag_next: vec![None; tag_members.len()],
             tag_members,
@@ -525,13 +558,16 @@ impl Service {
                 time,
             } => {
                 let ok = if error.is_some() { "false" } else { "true" };
-                let mut fields = vec![
-                    ("event", "NOTIFY"),
-                    ("monitor", monitor_id.as_str()),
+                let mut fields = vec![("event", "NOTIFY")];
+                // Not for a gap message: it is about kinomi, not a monitor.
+                if !monitor_id.is_empty() {
+                    fields.push(("monitor", monitor_id.as_str()));
+                }
+                fields.extend([
                     ("notifier", notifier.as_str()),
                     ("kind", kind.name()),
                     ("ok", ok),
-                ];
+                ]);
                 if let Some(e) = &error {
                     fields.push(("msg", e.as_str()));
                     eprintln!("error: notification {notifier} for {monitor_id} failed: {e}");
@@ -576,6 +612,44 @@ impl Service {
                 eprintln!(
                     "warning: uptime-kinomi did not run for {seconds} s (system paused or frozen)"
                 );
+                let until = clock::unix_seconds(time);
+                let seconds = i64::try_from(seconds).unwrap_or(i64::MAX);
+                self.report_gap(gap::Gap {
+                    from: until.saturating_sub(seconds),
+                    until,
+                    reason: "system paused",
+                });
+            }
+            Event::ClockChecked {
+                server,
+                result,
+                time,
+            } => {
+                let mut fields = vec![("event", "CLOCK_CHECK"), ("server", server.as_str())];
+                let offset_text = result.map(|ms| ms.to_string());
+                match &offset_text {
+                    Ok(ms) => fields.extend([("ok", "true"), ("offset_ms", ms.as_str())]),
+                    Err(e) => fields.extend([("ok", "false"), ("msg", *e)]),
+                }
+                self.log.record(time, &fields);
+                match result {
+                    Ok(ms) if ms.abs() > CLOCK_WARN_MS => eprintln!(
+                        "warning: the system clock is {:.1} s {} than {server}",
+                        ms.abs() as f64 / 1000.0,
+                        if ms > 0 { "behind" } else { "ahead" }
+                    ),
+                    Ok(_) => {}
+                    Err(e) => eprintln!("warning: cannot check the clock with {server}: {e}"),
+                }
+                if let Some(g) = self.gaps.as_mut() {
+                    g.wait_ntp = false;
+                }
+                // Without an answer, the system clock decides (check_gap).
+                if let Ok(ms) = result {
+                    self.measure_gap(ms);
+                } else {
+                    self.check_gap(true);
+                }
             }
         }
     }
@@ -700,9 +774,6 @@ impl Service {
         let ns = &mut self.notify[monitor];
         let resend = i64::try_from(m.resend_interval.as_secs()).unwrap_or(i64::MAX);
         let events = notify_events(ns, before, after, t, resend);
-        let Some(jobs) = &self.notify_tx else {
-            return;
-        };
         for (kind, down_for) in events {
             let message = Arc::new(Message {
                 kind,
@@ -713,17 +784,7 @@ impl Service {
                 local_time: render::html::format_time(&self.tz, t, "%Y-%m-%d %H:%M %Z"),
                 down_for,
             });
-            for id in &m.notifications {
-                let Some(index) = self.notifiers.iter().position(|n| &n.id == id) else {
-                    continue;
-                };
-                if self.notifiers[index].events.contains(&kind) {
-                    let _ = jobs.send(Job {
-                        notifier: index,
-                        message: message.clone(),
-                    });
-                }
-            }
+            self.send(&message, &m.notifications);
         }
     }
 
@@ -785,6 +846,91 @@ impl Service {
                 Summary::Unknown => {}
             }
             self.tag_logged[i] = Some(summary);
+        }
+    }
+
+    /// Measure the gap since the previous run once the system clock can be
+    /// trusted (SPEC.md §10.7). `waited`: the NTP server gave no answer.
+    fn check_gap(&mut self, waited: bool) {
+        let Some(g) = self.gaps.as_ref() else {
+            return;
+        };
+        if g.last.is_none() || g.wait_ntp {
+            return;
+        }
+        if waited || gap::system_clock_trusted() || self.started.elapsed() >= gap::SETTLE {
+            self.measure_gap(0);
+        }
+    }
+
+    /// `offset_ms`: how far the system clock is behind the true time.
+    fn measure_gap(&mut self, offset_ms: i64) {
+        let Some(last) = self.gaps.as_mut().and_then(|g| g.last.take()) else {
+            return;
+        };
+        let now_ms = clock::unix_seconds(SystemTime::now())
+            .saturating_mul(1000)
+            .saturating_add(offset_ms);
+        if let Some(gap) = gap::measure(last, now_ms, self.started.elapsed()) {
+            self.report_gap(gap);
+        }
+    }
+
+    /// Log and notify a gap that is at least `alert_after` long.
+    fn report_gap(&mut self, gap: gap::Gap) {
+        let Some(g) = self.gaps.as_ref() else {
+            return;
+        };
+        let seconds = gap.seconds();
+        if u64::try_from(seconds).map_or(true, |s| s < g.alert_after.as_secs()) {
+            return;
+        }
+        let from = clock::format_rfc3339(clock::from_unix(gap.from));
+        let until = clock::format_rfc3339(clock::from_unix(gap.until));
+        let duration = seconds.to_string();
+        self.log.record(
+            SystemTime::now(),
+            &[
+                ("event", "GAP"),
+                ("from", from.as_str()),
+                ("until", until.as_str()),
+                ("duration_s", duration.as_str()),
+                ("msg", gap.reason),
+            ],
+        );
+        eprintln!(
+            "warning: uptime-kinomi was not running for {} ({}), from {from} until {until}",
+            render::html::human_duration(seconds),
+            gap.reason
+        );
+        let message = Arc::new(Message {
+            kind: notifiers::Kind::Gap,
+            monitor_id: String::new(),
+            monitor_name: g.name.clone(),
+            detail: gap.reason.to_string(),
+            time: gap.until,
+            local_time: render::html::format_time(&self.tz, gap.until, "%Y-%m-%d %H:%M %Z"),
+            down_for: Some(seconds),
+        });
+        let ids = g.notifications.clone();
+        self.send(&message, &ids);
+    }
+
+    /// Queue `message` for the notifiers `ids` that take its kind.
+    fn send(&self, message: &Arc<Message>, ids: &[String]) {
+        let Some(jobs) = &self.notify_tx else {
+            return;
+        };
+        for id in ids {
+            let Some(index) = self.notifiers.iter().position(|n| &n.id == id) else {
+                continue;
+            };
+            if self.notifiers[index].events.contains(&message.kind) {
+                let _ = jobs.send(Job {
+                    notifier: index,
+                    message: message.clone(),
+                });
+            }
         }
     }
 
@@ -911,6 +1057,29 @@ impl Service {
             }
         }
     }
+}
+
+/// Ask the `[time] ntp_server` how far the system clock is off, until it
+/// answers or [`gap::SETTLE`] has passed (the network may come up late
+/// after a boot), and report it to the event loop.
+fn spawn_clock_check(server: String, events: Sender<Event>) {
+    let _ = std::thread::Builder::new()
+        .name("ntp".into())
+        .spawn(move || {
+            let start = Instant::now();
+            loop {
+                let result = crate::ntp::query(&server, Duration::from_secs(5));
+                if result.is_ok() || start.elapsed() >= gap::SETTLE {
+                    let _ = events.send(Event::ClockChecked {
+                        server,
+                        result,
+                        time: SystemTime::now(),
+                    });
+                    return;
+                }
+                std::thread::sleep(Duration::from_secs(30));
+            }
+        });
 }
 
 /// SBCs without a real-time clock start with a wrong time until NTP has
@@ -1354,5 +1523,130 @@ mod tests {
         service.update_tags(start + Duration::from_secs(2), after);
         assert_eq!(service.states[t].state, State::Down);
         assert_eq!(service.histories["t"].last_msg, "1 of 2 down: API");
+    }
+
+    /// A service with `[gaps]` (alert after 15 min, to the webhook `hook`),
+    /// whose previous run ended at `last`; notifications go to the returned
+    /// receiver.
+    fn gap_service(dir: &TestDir, last: LastRun) -> (Service, std::sync::mpsc::Receiver<Job>) {
+        dir.write(
+            "kinomi.toml",
+            &format!(
+                "config_version = 1\n[storage]\ndata_dir = \"{}/data\"\n\
+                 [pages]\ntimezone = \"UTC\"\n[gaps]\nalert_after = \"15m\"\nnotifications = [\"hook\"]\n",
+                dir.path().display()
+            ),
+        );
+        dir.write(
+            "monitors/a.toml",
+            "config_version = 1\nname = \"A\"\ntype = \"tcp\"\n[tcp]\nhost = \"127.0.0.1\"\nport = 9\n",
+        );
+        dir.write(
+            "notifications/hook.toml",
+            "config_version = 1\ntype = \"webhook\"\n[webhook]\nurl = \"http://127.0.0.1:9/\"\n",
+        );
+        let env = |_: &str| None;
+        let (config, problems) = crate::config::load(dir.path(), &env, None);
+        let mut config = config.unwrap_or_else(|| panic!("{problems:?}"));
+        let maintenance = Arc::new(std::mem::take(&mut config.maintenance));
+        let notifiers = Arc::new(std::mem::take(&mut config.notifiers));
+        let mut service = Service::open(config, timezone("UTC"), notifiers, maintenance).unwrap();
+        let (tx, rx) = mpsc::channel();
+        service.notify_tx = Some(tx);
+        service.gaps = Some(GapWatch {
+            alert_after: Duration::from_secs(900),
+            notifications: vec!["hook".into()],
+            name: "kinomi on testhost".into(),
+            last: Some(last),
+            wait_ntp: true,
+        });
+        (service, rx)
+    }
+
+    fn log_text(dir: &TestDir) -> String {
+        let mut text = String::new();
+        for entry in std::fs::read_dir(dir.path().join("data/log")).unwrap() {
+            text.push_str(&std::fs::read_to_string(entry.unwrap().path()).unwrap());
+        }
+        text
+    }
+
+    #[test]
+    fn gaps_are_measured_with_the_ntp_offset() {
+        let dir = TestDir::new("run-gap");
+        let now = clock::unix_seconds(SystemTime::now());
+        // The previous run ended 1 h ago; the system clock is 2 h behind,
+        // so the gap really was 3 h.
+        let last = LastRun {
+            time: now - 3600 + 7200,
+            stopped: false,
+        };
+        let (mut service, jobs) = gap_service(&dir, last);
+        // Waiting for the NTP server: nothing yet, also not after a flush.
+        service.check_gap(false);
+        assert!(service.gaps.as_ref().unwrap().last.is_some());
+        service.handle(Event::ClockChecked {
+            server: "ntp.test".into(),
+            result: Ok(4 * 3600 * 1000),
+            time: SystemTime::now(),
+        });
+        let job = jobs.try_recv().unwrap();
+        assert_eq!(job.message.kind, notifiers::Kind::Gap);
+        assert_eq!(job.message.monitor_id, "");
+        let seconds = job.message.down_for.unwrap();
+        assert!(
+            (3 * 3600 - 5..=3 * 3600 + 5).contains(&seconds),
+            "{seconds}"
+        );
+        let text = job.message.text();
+        assert!(
+            text.starts_with(
+                "GAP: kinomi on testhost was not running for 3 h (power loss or crash) until "
+            ),
+            "{text}"
+        );
+        // Measured once.
+        service.check_gap(true);
+        assert!(jobs.try_recv().is_err());
+        service.flush();
+        let log = log_text(&dir);
+        assert!(
+            log.contains("event=CLOCK_CHECK server=ntp.test ok=true offset_ms=14400000"),
+            "{log}"
+        );
+        assert!(log.contains("event=GAP from="), "{log}");
+        assert!(log.contains("msg=\"power loss or crash\""), "{log}");
+    }
+
+    #[test]
+    fn short_gaps_and_pauses() {
+        let dir = TestDir::new("run-gap-short");
+        let now = clock::unix_seconds(SystemTime::now());
+        let last = LastRun {
+            time: now - 60,
+            stopped: true,
+        };
+        let (mut service, jobs) = gap_service(&dir, last);
+        // No answer from the NTP server: the system clock decides.
+        service.handle(Event::ClockChecked {
+            server: "ntp.test".into(),
+            result: Err("timeout"),
+            time: SystemTime::now(),
+        });
+        assert!(service.gaps.as_ref().unwrap().last.is_none(), "measured");
+        assert!(jobs.try_recv().is_err(), "1 min is no gap");
+        // A pause of the running process counts too.
+        service.handle(Event::Paused {
+            seconds: 600,
+            time: SystemTime::now(),
+        });
+        assert!(jobs.try_recv().is_err());
+        service.handle(Event::Paused {
+            seconds: 1200,
+            time: SystemTime::now(),
+        });
+        let job = jobs.try_recv().unwrap();
+        assert_eq!(job.message.detail, "system paused");
+        assert_eq!(job.message.down_for, Some(1200));
     }
 }

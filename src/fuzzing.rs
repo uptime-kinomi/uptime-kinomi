@@ -199,6 +199,32 @@ pub fn x509(data: &[u8]) {
     let _ = monitors::tls::cert_not_after(data);
 }
 
+/// An SNTP reply (`[time] ntp_server`): the first 8 bytes are the nonce of
+/// the request, the next 8 the client's clock (Unix seconds), then the
+/// packet. A reply is only accepted with the nonce echoed, and its times
+/// are within one NTP era of the clock.
+pub fn ntp(data: &[u8]) {
+    if data.len() < 16 {
+        return;
+    }
+    let nonce: [u8; 8] = data[..8].try_into().unwrap_or_default();
+    let now = i64::from_be_bytes(data[8..16].try_into().unwrap_or_default()) >> 16;
+    let packet = &data[16..];
+    if let Some((receive, transmit)) = crate::ntp::parse_reply(packet, &nonce, now) {
+        assert_eq!(packet[24..32], nonce);
+        assert_eq!(packet[0] & 7, 4);
+        // Within half an era of the clock; +1 s: a fraction just below a
+        // second rounds up to the next one.
+        for t in [receive, transmit] {
+            assert!(
+                (t.div_euclid(1000) - now).abs() <= (1 << 31) + 1,
+                "{t} {now}"
+            );
+        }
+    }
+    let _ = crate::ntp::offset_ms(now, now, now, now);
+}
+
 /// An RDAP answer of a `domain` monitor. Whatever it contains, the message
 /// is kinomi's own: a date, a status class or a fixed text, never received
 /// text.
@@ -453,6 +479,7 @@ pub const TARGETS: &[(&str, Target)] = &[
     ("x509", x509),
     ("icmp", icmp),
     ("rdap", rdap),
+    ("ntp", ntp),
     ("release", release),
     ("auth", auth),
     ("config", config),

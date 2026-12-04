@@ -17,11 +17,13 @@ macro_rules! say {
 pub mod clock;
 pub mod config;
 pub mod encoding;
+pub mod gap;
 pub mod health;
 pub mod heartbeat;
 pub mod history;
 pub mod monitors;
 pub mod notifiers;
+pub mod ntp;
 pub mod paths;
 pub mod render;
 pub mod run;

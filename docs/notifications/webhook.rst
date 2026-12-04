@@ -55,9 +55,12 @@ separate fields:
      "text": "DOWN: My blog (HTTP 503) at 2026-10-22 16:23 CEST"
    }
 
-``event`` is ``down``, ``up``, ``warn`` or ``reminder``; ``monitor`` the
-monitor's ID; ``time`` in UTC. ``up`` and ``reminder`` also have
-``down_for_s``: how many seconds the monitor has been down.
+``event`` is ``down``, ``up``, ``warn``, ``reminder`` or ``gap``;
+``monitor`` the monitor's ID; ``time`` in UTC. ``up`` and ``reminder``
+also have ``down_for_s``: how many seconds the monitor has been down. A
+``gap`` message (:doc:`/operations/gaps`) has no ``monitor``; its
+``name`` is ``kinomi on <host>`` and ``down_for_s`` the length of the
+gap.
 
 For example a Home Assistant automation with a *webhook* trigger, which can
 turn a lamp red or announce the outage on a speaker:

@@ -55,6 +55,13 @@ pub enum Event {
         error: Option<String>,
         time: SystemTime,
     },
+    /// The answer of the `[time] ntp_server`: the offset of the system clock
+    /// in milliseconds, or why there was none (SPEC.md §10.1).
+    ClockChecked {
+        server: String,
+        result: Result<i64, &'static str>,
+        time: SystemTime,
+    },
     /// A notification was sent (`error` is `None`) or finally failed.
     Notified {
         monitor_id: String,

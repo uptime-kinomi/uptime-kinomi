@@ -58,6 +58,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "ntp"
+path = "fuzz_targets/ntp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "release"
 path = "fuzz_targets/release.rs"
 test = false

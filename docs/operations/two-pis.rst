@@ -95,4 +95,5 @@ it too:
    url = "https://status-a.example.org/healthz"
 
 The heartbeat tells you that the process lives; ``/healthz`` that it also
-works and is reachable.
+works and is reachable. With a single Pi, kinomi can at least tell you
+afterwards that it was not running: :doc:`gaps`.

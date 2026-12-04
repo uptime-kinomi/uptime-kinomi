@@ -76,6 +76,8 @@ src/
 │   ├── auth.rs            htpasswd (bcrypt) + verification cache
 │   └── push.rs            push endpoint
 ├── heartbeat.rs           outbound heartbeat
+├── gap.rs                 gap detection: end of the previous run, trusted clock, gap length
+├── ntp.rs                 SNTP client: offset of the system clock ([time] ntp_server)
 ├── clock.rs               UTC formatting, clock plausibility, jump detection
 ├── encoding.rs            base64 variants, JSON strings, constant-time comparison
 └── update.rs              self-update: signed checksums, download, test run, atomic replace
@@ -149,7 +151,7 @@ Dependencies in use:
 
 Done in-house instead of with a crate (small, tested, no extra
 dependencies): base64 variants, JSON writing for notifications, the DNS
-client, X.509 `notAfter` reading, UTC date conversion, the JSON parser of
+client, the SNTP client, X.509 `notAfter` reading, UTC date conversion, the JSON parser of
 the http monitor's JSON checks and of RDAP answers (`monitors/json.rs`,
 fuzzed against `serde_json`).
 

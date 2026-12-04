@@ -41,10 +41,12 @@ pub enum Kind {
     Up,
     Warn,
     Reminder,
+    /// kinomi was not running (SPEC.md §10.7).
+    Gap,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 4] = [Kind::Down, Kind::Up, Kind::Warn, Kind::Reminder];
+    pub const ALL: [Kind; 5] = [Kind::Down, Kind::Up, Kind::Warn, Kind::Reminder, Kind::Gap];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -52,6 +54,7 @@ impl Kind {
             Kind::Up => "up",
             Kind::Warn => "warn",
             Kind::Reminder => "reminder",
+            Kind::Gap => "gap",
         }
     }
 }
@@ -68,6 +71,7 @@ pub struct Message {
     /// Formatted in the configured time zone.
     pub local_time: String,
     /// For `Up`: how long it was down. For `Reminder`: how long it is down.
+    /// For `Gap`: how long kinomi was not running.
     pub down_for: Option<i64>,
 }
 
@@ -78,17 +82,30 @@ impl Message {
             Kind::Up => "is UP again",
             Kind::Warn => "has a warning",
             Kind::Reminder => "is still DOWN",
+            Kind::Gap => "was not running",
         };
         format!("{} {what}", self.monitor_name)
     }
 
     /// One line, e.g. `DOWN: My blog (HTTP 503) at 2026-10-22 16:03 CEST`.
     pub fn text(&self) -> String {
+        if self.kind == Kind::Gap {
+            // e.g. `GAP: kinomi on pi was not running for 2 h 28 min (power
+            // loss or crash) until 2026-12-04 05:40 CET`
+            return format!(
+                "GAP: {} was not running for {} ({}) until {}",
+                self.monitor_name,
+                human_duration(self.down_for.unwrap_or(0)),
+                self.detail,
+                self.local_time
+            );
+        }
         let label = match self.kind {
             Kind::Down => "DOWN",
             Kind::Up => "UP",
             Kind::Warn => "WARN",
             Kind::Reminder => "STILL DOWN",
+            Kind::Gap => "GAP",
         };
         let duration = match (self.kind, self.down_for) {
             (Kind::Up, Some(d)) => format!(" after {} down", human_duration(d)),

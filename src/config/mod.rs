@@ -248,6 +248,16 @@ pub fn load(dir: &Path, env: paths::EnvFn, runtime: Option<&Path>) -> (Option<Co
         }
     }
 
+    if let Some(gaps) = global.as_ref().and_then(|g| g.gaps.as_ref()) {
+        check_gaps(
+            gaps,
+            &notifier_list,
+            &notifiers,
+            &global_file,
+            &mut problems,
+        );
+    }
+
     let mut page_list = Vec::new();
     {
         for (id, path) in list_toml_files(&dir.join("pages"), &mut problems) {
@@ -396,6 +406,35 @@ fn check_push(
         problems.warning(
             monitors_dir,
             "keep_output: the output is written, but only offered for download with server.htpasswd_file",
+        );
+    }
+}
+
+/// `[gaps] notifications` must exist and take `gap` messages (SPEC.md §10.7).
+fn check_gaps(
+    gaps: &global::Gaps,
+    parsed: &[notifiers::Notifier],
+    ids: &[String],
+    global_file: &Path,
+    problems: &mut Problems,
+) {
+    for n in &gaps.notifications {
+        if !ids.contains(n) {
+            problems.error(
+                global_file,
+                format!(
+                    "gaps.notifications: '{n}' does not exist (expected notifications/{n}.toml)"
+                ),
+            );
+        }
+    }
+    let delivers = parsed
+        .iter()
+        .any(|n| gaps.notifications.contains(&n.id) && n.events.contains(&notifiers::Kind::Gap));
+    if !delivers && !problems.has_errors() {
+        problems.warning(
+            global_file,
+            "gaps: no notifier gets gap messages (gaps.notifications, and \"gap\" in their events); gaps are only logged",
         );
     }
 }
