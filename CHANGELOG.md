@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-04
+
+Gap detection: kinomi reports when it was not running (Pi off, power
+loss, crash), measured with a clock it can trust, optionally checked with
+an NTP server. The favicon of a status page shows its state. Existing
+configurations work unchanged.
+
 ### Added
 
 - The favicon of a status page shows its state: the logo with a red,
@@ -26,6 +33,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - Upgrade test: also reads the data written by 1.3.0.
+- Built-in RDAP server list: IANA's of 2026-12-02 (adds `.gf` and `.mq`).
+- Documentation: domain monitors for domains with auto-renewal
+  (`expiry_warn = "7d"`, `expiry_fail = "0s"`).
 
 ## [1.3.0] - 2026-12-01
 
@@ -635,7 +645,8 @@ signing and self-update chain.
   (needs only curl and minisign) verifies, signs and publishes it on the
   maintainer's machine.
 
-[Unreleased]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.0.0...v1.1.0

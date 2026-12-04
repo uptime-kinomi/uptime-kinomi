@@ -1,6 +1,6 @@
 # uptime-kinomi — Specification
 
-Status: **stable** (1.3), compatibility rules in §16, tested on a Raspberry Pi 1
+Status: **stable** (1.4), compatibility rules in §16, tested on a Raspberry Pi 1
 License: MIT
 
 uptime-kinomi is a self-hosted uptime monitor in the spirit of
@@ -1005,7 +1005,7 @@ All timestamps stored are **UTC, RFC 3339, second precision**.
 - One line per event in [logfmt](https://brandur.org/logfmt) format, timestamp first:
 
 ```
-2026-10-22T14:00:00Z event=START version=1.3.0 monitors=42
+2026-10-22T14:00:00Z event=START version=1.4.0 monitors=42
 2026-10-22T14:00:00Z event=DISABLED monitor=old-nas
 2026-10-22T14:03:11Z monitor=blog result=UP latency_ms=123 cert_expires=2026-12-01 msg="HTTP 200"
 2026-10-22T14:04:11Z monitor=shop result=FAIL latency_ms=10000 msg=timeout
@@ -1239,7 +1239,7 @@ page.
 ```json
 {
   "schema": 1,
-  "kinomi_version": "1.3.0",
+  "kinomi_version": "1.4.0",
   "page": "home",
   "title": "Our services",
   "generated": "2026-10-23T08:15:00Z",
@@ -1837,7 +1837,7 @@ enable the timer by default (`--no-auto-update`, `kinomi_auto_update: false`).
 | ✅ **v1.1** | JSON checks for `http` monitors (§4.3) |
 | ✅ **v1.2** | `ping` (§4.7), `command` (§4.8), TLS for `tcp` (§4.4) |
 | ✅ **v1.3** | `domain` (§4.9), `tag` (§4.10) |
-| **v1.4** | favicon with the page's state (§8.2), gap detection with an NTP clock check (§10.7, §10.1) |
+| ✅ **v1.4** | favicon with the page's state (§8.2), gap detection with an NTP clock check (§10.7, §10.1) |
 | later | §4.11, `smtp` notifier, `.deb` packages, uptime-kuma config importer |
 
 ---
