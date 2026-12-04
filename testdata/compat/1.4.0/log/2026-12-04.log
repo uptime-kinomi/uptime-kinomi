@@ -1,0 +1,24 @@
+2026-12-04T20:07:42Z event=START version=1.4.0 monitors=4
+2026-12-04T20:07:42Z event=DISABLED monitor=old
+2026-12-04T20:07:42Z monitor=closed result=DOWN latency_ms=0 msg="connection refused"
+2026-12-04T20:07:46Z monitor=port result=UP latency_ms=0 msg=connected
+2026-12-04T20:07:49Z monitor=web result=UP latency_ms=6 msg="HTTP 200"
+2026-12-04T20:07:52Z monitor=closed result=DOWN latency_ms=0 msg="connection refused"
+2026-12-04T20:07:56Z monitor=port result=UP latency_ms=0 msg=connected
+2026-12-04T20:07:57Z monitor=job result=UP msg=push
+2026-12-04T20:07:59Z monitor=web result=UP latency_ms=3 msg="HTTP 200"
+2026-12-04T20:07:59Z monitor=job result=DOWN msg="push: status=down"
+2026-12-04T20:08:02Z monitor=closed result=DOWN latency_ms=0 msg="connection refused"
+2026-12-04T20:08:06Z monitor=port result=UP latency_ms=0 msg=connected
+2026-12-04T20:08:09Z monitor=web result=UP latency_ms=2 msg="HTTP 200"
+2026-12-04T20:08:12Z monitor=closed result=DOWN latency_ms=0 msg="connection refused"
+2026-12-04T20:08:16Z monitor=port result=UP latency_ms=0 msg=connected
+2026-12-04T20:08:19Z monitor=web result=UP latency_ms=2 msg="HTTP 200"
+2026-12-04T20:08:22Z monitor=closed result=DOWN latency_ms=0 msg="connection refused"
+2026-12-04T20:08:26Z monitor=port result=UP latency_ms=0 msg=connected
+2026-12-04T20:08:29Z monitor=web result=UP latency_ms=1 msg="HTTP 200"
+2026-12-04T20:08:32Z monitor=closed result=DOWN latency_ms=0 msg="connection refused"
+2026-12-04T20:08:36Z monitor=port result=UP latency_ms=0 msg=connected
+2026-12-04T20:08:39Z monitor=web result=UP latency_ms=2 msg="HTTP 200"
+2026-12-04T20:08:42Z monitor=closed result=DOWN latency_ms=0 msg="connection refused"
+2026-12-04T20:08:45Z event=STOP

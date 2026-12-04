@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Upgrade test: also reads the data written by 1.4.0.
+
 ## [1.4.0] - 2026-12-04
 
 Gap detection: kinomi reports when it was not running (Pi off, power
