@@ -905,7 +905,8 @@ mod tests {
         let sent =
             smtp(port, TlsMode::Starttls, true).send(&crate::notifiers::tests::agent(), &message());
         assert_eq!(sent, Ok(()));
-        let all: Vec<String> = lines.try_iter().collect();
+        // Until the server thread ends (after QUIT, or when the client closed).
+        let all: Vec<String> = lines.iter().collect();
         let commands: Vec<&str> = all
             .iter()
             .map(|l| l.split(' ').next().unwrap_or("").trim_end())
@@ -932,7 +933,8 @@ mod tests {
         let sent =
             smtp(port, TlsMode::Starttls, true).send(&crate::notifiers::tests::agent(), &message());
         assert_eq!(sent, Err("SMTP: server offers no STARTTLS".into()));
-        let all: Vec<String> = lines.try_iter().collect();
+        // Until the server thread ends (after QUIT, or when the client closed).
+        let all: Vec<String> = lines.iter().collect();
         assert!(all.iter().all(|l| !l.starts_with("AUTH")), "{all:?}");
 
         // Without TLS (a local relay), with AUTH LOGIN not needed.
@@ -969,7 +971,8 @@ mod tests {
         let sent =
             smtp(port, TlsMode::Starttls, true).send(&crate::notifiers::tests::agent(), &message());
         assert_eq!(sent, Err("SMTP 535 after AUTH".into()));
-        let all: Vec<String> = lines.try_iter().collect();
+        // Until the server thread ends (after QUIT, or when the client closed).
+        let all: Vec<String> = lines.iter().collect();
         assert!(all.contains(&format!("{}\r\n", base64(b"pw"))), "{all:?}");
 
         // Port 465: TLS from the first byte; the test server's greeting is
