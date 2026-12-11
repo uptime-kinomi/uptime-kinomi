@@ -871,8 +871,8 @@ its web server, database and payment API.
 
 No notifications during `MAINTENANCE`, except `up` from a push (§14.2). Notifications are never
 skipped by the queue (§6). They are sent one after the other by a dedicated
-thread, each request with a 15 s timeout, with up to 3 attempts (retries
-after 5 s and 30 s). Every result is logged:
+thread, each request with a 15 s timeout (an `smtp` conversation: 30 s),
+with up to 3 attempts (retries after 5 s and 30 s). Every result is logged:
 
 ```
 2026-10-22T14:05:11Z event=NOTIFY monitor=blog notifier=phone kind=down ok=true
@@ -960,7 +960,54 @@ bot_token_file = "secrets/telegram.token"   # "123456:ABC-..." from @BotFather
 chat_id = "-1001234567890"                  # a string: numeric chat ID or "@channelname"
 ```
 
-Planned later: `smtp` (email), `matrix`, `pushover`, `signal` (via signal-cli REST), `command`.
+```toml
+# notifications/mail.toml: e-mail (since 1.5)
+config_version = 1
+type = "smtp"
+[smtp]
+host = "smtp.example.org"
+port = 587                       # default: 587 (starttls), 465 (implicit), 25 (none)
+tls = "starttls"                 # starttls (default) | implicit | none
+tls_verify = true                # default; false warns
+username = "kinomi@example.org"  # optional, together with password or password_file
+password_file = "secrets/smtp.password"   # or password = "..."
+from = "kinomi@example.org"
+to = ["admin@example.org"]       # 1-20 addresses
+```
+
+- **SMTP submission** (RFC 5321, 6409) by kinomi's own client, no
+  external program and no new dependency: `EHLO` (with the host name),
+  `STARTTLS` or TLS from the first byte (the hand-driven rustls of §4.4,
+  so the deadline is checked before every read and write), `AUTH PLAIN`
+  (else `AUTH LOGIN`), `MAIL FROM`, `RCPT TO` per address, `DATA`,
+  `QUIT`. One conversation per message, at most 30 s for all of it (mail
+  servers may greet slowly on purpose), with the retries of §5.1.
+- **TLS is never skipped:** with `tls = "starttls"`, a server whose `EHLO`
+  does not offer `STARTTLS` gets nothing (`SMTP: server offers no
+  STARTTLS`), so no one in between can strip it and read the password. A
+  password is never sent without TLS: `tls = "none"` with `username` is a
+  `check-config` error; `tls = "none"` to a host other than `localhost`
+  warns (a relay on the same machine is the use case). The certificate is
+  checked like for `http` (bundled Mozilla roots); `tls_verify = false`
+  warns. OAuth (XOAUTH2, e.g. for Microsoft 365) is not supported.
+- **Addresses:** `from` and `to` are plain `local@domain` (ASCII, no
+  quoting, no display name), so nothing can be injected into headers or
+  commands. The `From` header is `uptime-kinomi <from>`.
+- **The message:** `Subject` is the title of §5.1 (RFC 2047 encoded words
+  if not plain ASCII), the body the text of §5.1, as `text/plain;
+  charset=utf-8` in base64 (no long lines, no 8BITMIME needed), with
+  `Date`, a random `Message-ID` in the domain of `from`, and
+  `Auto-Submitted: auto-generated` (RFC 3834: no out-of-office replies).
+- **Replies** are read up to 2048 bytes per line and 64 lines per reply
+  (fuzz target `smtp_reply`). Errors are kinomi's own classes:
+  `SMTP 535 after AUTH`, `SMTP 550 after RCPT TO`, `SMTP: invalid reply`,
+  `SMTP: server offers no STARTTLS`, `SMTP: server offers no AUTH PLAIN
+  or LOGIN`, and the connection and TLS classes of §4.4 (`timeout`,
+  `connection refused`, `TLS certificate expired`, ...); never the
+  server's text.
+- Compatibility: a new notifier type, a 1.x minor release (§16).
+
+Planned later: `matrix`, `pushover`, `signal` (via signal-cli REST), `command`.
 
 ---
 
@@ -1648,7 +1695,7 @@ notifications = ["phone"]    # default: [defaults] notifications
    of network data is fuzzed in CI (`fuzz/`): HTTP requests and routing,
    Basic Auth, push, redirect targets, DNS responses, certificates, release
    metadata, JSON responses (compared with `serde_json`), ICMP echo replies,
-   RDAP answers, SNTP replies. So are the parsers of configuration, log and state files. HTTP
+   RDAP answers, SNTP replies, SMTP replies. So are the parsers of configuration, log and state files. HTTP
    responses are parsed by ureq.
 3. Nothing fetched from monitored targets is stored, displayed or forwarded,
    only kinomi's own summary. The output of `command` programs is not read
@@ -1838,7 +1885,8 @@ enable the timer by default (`--no-auto-update`, `kinomi_auto_update: false`).
 | ✅ **v1.2** | `ping` (§4.7), `command` (§4.8), TLS for `tcp` (§4.4) |
 | ✅ **v1.3** | `domain` (§4.9), `tag` (§4.10) |
 | ✅ **v1.4** | favicon with the page's state (§8.2), gap detection with an NTP clock check (§10.7, §10.1) |
-| later | §4.11, `smtp` notifier, `.deb` packages, uptime-kuma config importer |
+| **v1.5** | `smtp` notifier (e-mail, §5.3) |
+| later | §4.11 (incl. STARTTLS for `tcp` monitors), `.deb` packages, uptime-kuma config importer |
 
 ---
 

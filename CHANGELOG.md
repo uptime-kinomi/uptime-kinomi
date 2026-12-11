@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `smtp` notifier: e-mail through a mail server (submission with
+  STARTTLS on port 587, TLS on port 465, or a local relay), with
+  `AUTH PLAIN` or `AUTH LOGIN`, to 1-20 recipients. kinomi's own small
+  SMTP client on the existing rustls setup: no new dependency, no
+  external program. TLS is never skipped and a password is never sent
+  unencrypted. Server replies are fuzzed (`smtp_reply` target).
+
 ### Changed
 
 - Upgrade test: also reads the data written by 1.4.0.

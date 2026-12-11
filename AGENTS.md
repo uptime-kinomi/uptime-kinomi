@@ -56,7 +56,7 @@ src/
 │   └── secret.rs          inline vs *_file secrets, permission checks
 ├── paths.rs               config-dir resolution, default directories (XDG, /run/user/<uid>)
 ├── monitors/              one file per type: http.rs, tcp.rs, ping.rs, dns.rs, push.rs, command.rs, domain.rs, tag.rs (+ tls.rs for certificates, json.rs for JSON checks and RDAP answers)
-├── notifiers/             one file per type: webhook.rs, ntfy.rs, gotify.rs, telegram.rs (+ sender thread in mod.rs)
+├── notifiers/             one file per type: webhook.rs, ntfy.rs, gotify.rs, telegram.rs, smtp.rs (+ sender thread in mod.rs)
 ├── scheduler.rs           time grid, bounded queue, workers, round-robin under overload, pause detection
 ├── state.rs               state machine (UP/WARN/PENDING/DOWN/MAINTENANCE)
 ├── history.rs             heartbeat bar, hourly/daily totals, state changes
@@ -150,7 +150,8 @@ Dependencies in use:
 | `rustix` ✅ | safe system calls std lacks: ICMP datagram sockets (`ping`), process-group kill and pipes (`command`), the user's UID; raw Linux syscalls, no libc (adds `linux-raw-sys`, `bitflags`) |
 
 Done in-house instead of with a crate (small, tested, no extra
-dependencies): base64 variants, JSON writing for notifications, the DNS
+dependencies): base64 variants, JSON writing for notifications, the SMTP
+client of the e-mail notifier, the DNS
 client, the SNTP client, X.509 `notAfter` reading, UTC date conversion, the JSON parser of
 the http monitor's JSON checks and of RDAP answers (`monitors/json.rs`,
 fuzzed against `serde_json`).

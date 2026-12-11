@@ -38,6 +38,9 @@ Which one should I use?
    * - Telegram
      - Messages in Telegram, to you or a group.
      - :doc:`telegram`
+   * - E-mail
+     - Everyone has it; also for a team (several recipients).
+     - :doc:`smtp`
    * - Discord, Slack, Mattermost, Rocket.Chat
      - Messages in a team or family chat.
      - :doc:`webhook`
@@ -51,6 +54,7 @@ Which one should I use?
    ntfy
    gotify
    telegram
+   smtp
    webhook
 
 What you get notified about
@@ -147,7 +151,7 @@ Common keys
 .. code-block:: toml
 
    config_version = 1
-   type = "ntfy"                  # ntfy | gotify | telegram | webhook
+   type = "ntfy"                  # ntfy | gotify | telegram | smtp | webhook
    events = ["down", "up", "warn", "reminder", "gap"]
 
 Then the section of the type (``[ntfy]``, ``[gotify]``, ...), described on

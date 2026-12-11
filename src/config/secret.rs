@@ -15,6 +15,11 @@ impl Secret {
     pub fn expose(&self) -> &str {
         &self.0
     }
+
+    #[cfg(test)]
+    pub fn for_tests(value: &str) -> Self {
+        Secret(value.into())
+    }
 }
 
 impl std::fmt::Debug for Secret {

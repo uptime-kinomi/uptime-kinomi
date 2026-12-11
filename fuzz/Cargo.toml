@@ -65,6 +65,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "smtp_reply"
+path = "fuzz_targets/smtp_reply.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "release"
 path = "fuzz_targets/release.rs"
 test = false

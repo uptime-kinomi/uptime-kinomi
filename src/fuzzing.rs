@@ -225,6 +225,20 @@ pub fn ntp(data: &[u8]) {
     let _ = crate::ntp::offset_ms(now, now, now, now);
 }
 
+/// What a mail server sends to the `smtp` notifier: replies one after the
+/// other, as the client takes them from its buffer.
+pub fn smtp_reply(data: &[u8]) {
+    use crate::notifiers::smtp::{extensions, take_reply};
+    let mut rest = data;
+    while let Ok(Some(reply)) = take_reply(rest) {
+        assert!((200..=599).contains(&reply.code));
+        assert!(reply.used > 0 && reply.used <= rest.len());
+        assert!(!reply.lines.is_empty() && reply.lines.len() <= 64);
+        let _ = extensions(&reply.lines);
+        rest = &rest[reply.used..];
+    }
+}
+
 /// An RDAP answer of a `domain` monitor. Whatever it contains, the message
 /// is kinomi's own: a date, a status class or a fixed text, never received
 /// text.
@@ -480,6 +494,7 @@ pub const TARGETS: &[(&str, Target)] = &[
     ("icmp", icmp),
     ("rdap", rdap),
     ("ntp", ntp),
+    ("smtp_reply", smtp_reply),
     ("release", release),
     ("auth", auth),
     ("config", config),

@@ -152,6 +152,20 @@ pub fn read(
     }
 }
 
+/// Send `data` over an established connection, until `deadline`.
+pub fn write(
+    conn: &mut ClientConnection,
+    sock: &TcpStream,
+    deadline: Instant,
+    data: &[u8],
+) -> Result<(), &'static str> {
+    use std::io::Write;
+    conn.writer()
+        .write_all(data)
+        .map_err(|_| "connection failed")?;
+    flush(conn, sock, deadline)
+}
+
 /// `notAfter` of the server's leaf certificate after a handshake.
 pub fn leaf_not_after(conn: &ClientConnection) -> Result<i64, &'static str> {
     let leaf = conn
@@ -519,11 +533,10 @@ pub mod testing {
     pub const GENERALIZED_CERT: &[u8] = include_bytes!("../../testdata/tls/generalized.der");
     const KEY: &[u8] = include_bytes!("../../testdata/tls/key.pkcs8.der");
 
-    /// Serves `connections` clients: handshake with `cert`, then sends
-    /// `greeting` and keeps the connection open for 300 ms.
-    pub fn server(cert: &'static [u8], greeting: &'static [u8], connections: usize) -> u16 {
+    /// A TLS server setup with `cert` (and its key).
+    pub fn server_config(cert: &'static [u8]) -> Arc<ServerConfig> {
         let provider = Arc::new(rustls::crypto::ring::default_provider());
-        let config = Arc::new(
+        Arc::new(
             ServerConfig::builder_with_provider(provider)
                 .with_safe_default_protocol_versions()
                 .unwrap()
@@ -533,7 +546,13 @@ pub mod testing {
                     PrivatePkcs8KeyDer::from(KEY.to_vec()).into(),
                 )
                 .unwrap(),
-        );
+        )
+    }
+
+    /// Serves `connections` clients: handshake with `cert`, then sends
+    /// `greeting` and keeps the connection open for 300 ms.
+    pub fn server(cert: &'static [u8], greeting: &'static [u8], connections: usize) -> u16 {
+        let config = server_config(cert);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         thread::spawn(move || {

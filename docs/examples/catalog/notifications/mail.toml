@@ -1,0 +1,12 @@
+# E-mail through the mail server of your provider (submission with
+# STARTTLS, port 587). The password is in its own file (chmod 600).
+config_version = 1
+type = "smtp"
+events = ["down", "up", "reminder", "gap"]
+
+[smtp]
+host = "smtp.example.org"
+username = "kinomi@example.org"
+password_file = "secrets/smtp.password"
+from = "kinomi@example.org"
+to = ["admin@example.org", "team@example.org"]

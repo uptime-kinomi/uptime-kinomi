@@ -11,6 +11,7 @@
 
 pub mod gotify;
 pub mod ntfy;
+pub mod smtp;
 pub mod telegram;
 pub mod webhook;
 
@@ -152,6 +153,7 @@ pub enum Type {
     Ntfy,
     Gotify,
     Telegram,
+    Smtp,
 }
 
 impl Type {
@@ -161,6 +163,7 @@ impl Type {
             Type::Ntfy => "ntfy",
             Type::Gotify => "gotify",
             Type::Telegram => "telegram",
+            Type::Smtp => "smtp",
         }
     }
 }
@@ -176,6 +179,7 @@ struct NotifierFile {
     ntfy: Option<ntfy::NtfyFile>,
     gotify: Option<gotify::GotifyFile>,
     telegram: Option<telegram::TelegramFile>,
+    smtp: Option<smtp::SmtpFile>,
 }
 
 /// Context for building a notifier from its file.
@@ -226,7 +230,7 @@ pub fn parse(id: &str, text: &str, ctx: &Context, p: &mut FileProblems) -> Optio
             raw.config_version
         ));
     }
-    let events = raw.events.unwrap_or_else(|| Kind::ALL.to_vec());
+    let events = raw.events.clone().unwrap_or_else(|| Kind::ALL.to_vec());
     if events.is_empty() {
         p.error("events must not be empty (remove the key to get all events)");
     }
@@ -235,6 +239,7 @@ pub fn parse(id: &str, text: &str, ctx: &Context, p: &mut FileProblems) -> Optio
         (Type::Ntfy, raw.ntfy.is_some()),
         (Type::Gotify, raw.gotify.is_some()),
         (Type::Telegram, raw.telegram.is_some()),
+        (Type::Smtp, raw.smtp.is_some()),
     ];
     for (kind, present) in tables {
         if present && kind != raw.kind {
@@ -245,35 +250,22 @@ pub fn parse(id: &str, text: &str, ctx: &Context, p: &mut FileProblems) -> Optio
             ));
         }
     }
-    let target = build_target(
-        raw.kind,
-        raw.webhook,
-        raw.ntfy,
-        raw.gotify,
-        raw.telegram,
-        ctx,
-        p,
-    )?;
+    let kind = raw.kind;
+    let target = build_target(raw, ctx, p)?;
     if p.has_errors() {
         return None;
     }
     Some(Notifier {
         id: id.to_string(),
-        kind: raw.kind,
+        kind,
         events,
         target,
     })
 }
 
-fn build_target(
-    kind: Type,
-    webhook: Option<webhook::WebhookFile>,
-    ntfy: Option<ntfy::NtfyFile>,
-    gotify: Option<gotify::GotifyFile>,
-    telegram: Option<telegram::TelegramFile>,
-    ctx: &Context,
-    p: &mut FileProblems,
-) -> Option<Box<dyn Target>> {
+/// The notifier of the file's type, from its table.
+fn build_target(raw: NotifierFile, ctx: &Context, p: &mut FileProblems) -> Option<Box<dyn Target>> {
+    let kind = raw.kind;
     fn boxed<T: Target + 'static>(t: Option<T>) -> Option<Box<dyn Target>> {
         t.map(|t| Box::new(t) as Box<dyn Target>)
     }
@@ -281,12 +273,27 @@ fn build_target(
         p.error(format!("type = \"{0}\" needs a [{0}] table", kind.name()));
         None
     };
-    match (kind, webhook, ntfy, gotify, telegram) {
-        (Type::Webhook, Some(f), ..) => boxed(webhook::build(f, ctx, p)),
-        (Type::Ntfy, _, Some(f), ..) => boxed(ntfy::build(f, ctx, p)),
-        (Type::Gotify, _, _, Some(f), _) => boxed(gotify::build(f, ctx, p)),
-        (Type::Telegram, .., Some(f)) => boxed(telegram::build(f, ctx, p)),
-        _ => missing(p),
+    match kind {
+        Type::Webhook => match raw.webhook {
+            Some(f) => boxed(webhook::build(f, ctx, p)),
+            None => missing(p),
+        },
+        Type::Ntfy => match raw.ntfy {
+            Some(f) => boxed(ntfy::build(f, ctx, p)),
+            None => missing(p),
+        },
+        Type::Gotify => match raw.gotify {
+            Some(f) => boxed(gotify::build(f, ctx, p)),
+            None => missing(p),
+        },
+        Type::Telegram => match raw.telegram {
+            Some(f) => boxed(telegram::build(f, ctx, p)),
+            None => missing(p),
+        },
+        Type::Smtp => match raw.smtp {
+            Some(f) => boxed(smtp::build(f, ctx, p)),
+            None => missing(p),
+        },
     }
 }
 

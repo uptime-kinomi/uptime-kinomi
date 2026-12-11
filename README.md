@@ -29,8 +29,8 @@ see [compatibility and updates](https://kinomi.readthedocs.io/en/stable/referenc
   calls a push URL, and kinomi alerts you if it doesn't.
 - 📡 **Tells you whether "the internet is down" or just the Wi-Fi**, on a
   public status page the whole family can open.
-- 🔔 **Sends alerts** to ntfy, Gotify, Telegram, Discord, Slack,
-  Mattermost, or any webhook.
+- 🔔 **Sends alerts** by e-mail, to ntfy, Gotify, Telegram, Discord,
+  Slack, Mattermost, or any webhook.
 - 📄 **Status pages**, public or private (password), with heartbeat bars,
   uptime, incidents, maintenance windows, badges, an Atom feed and
   `status.json`.

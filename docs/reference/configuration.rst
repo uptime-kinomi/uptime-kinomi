@@ -113,7 +113,7 @@ Other files
        :doc:`/monitors/command`, :doc:`/monitors/domain`, :doc:`/monitors/tag`
    * - ``notifications/``
      - :doc:`/notifications/index`, :doc:`/notifications/ntfy`,
-       :doc:`/notifications/gotify`, :doc:`/notifications/telegram`,
+       :doc:`/notifications/gotify`, :doc:`/notifications/telegram`, :doc:`/notifications/smtp`,
        :doc:`/notifications/webhook`
    * - ``pages/``
      - :doc:`/guides/status-pages`
