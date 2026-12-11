@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Upgrade test: also reads the data written by 1.5.0.
+
 ## [1.5.0] - 2026-12-11
 
 E-mail notifications through your mail server, STARTTLS for `tcp`
