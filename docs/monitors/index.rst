@@ -21,7 +21,8 @@ Which type do I need?
      - ``http``
      - :doc:`http`
    * - a device or service accepts connections: SSH, a database, a mail
-       server, a router, a printer; also with TLS and its certificate
+       server, a router, a printer; also with TLS (or STARTTLS) and its
+       certificate
      - ``tcp``
      - :doc:`tcp`
    * - a device in the network is on (it answers pings), or the internet
@@ -39,6 +40,9 @@ Which type do I need?
        server with STARTTLS, your own script (Nagios plugins work)
      - ``command``
      - :doc:`command`
+   * - a time server works, and the Pi's clock is right
+     - ``ntp``
+     - :doc:`ntp`
    * - my domain's registration is about to expire
      - ``domain``
      - :doc:`domain`
@@ -47,7 +51,7 @@ Which type do I need?
      - ``tag``
      - :doc:`tag`
 
-``http``, ``tcp``, ``ping``, ``dns`` and ``domain`` are *active*: kinomi
+``http``, ``tcp``, ``ping``, ``dns``, ``ntp`` and ``domain`` are *active*: kinomi
 performs the check. ``command`` runs a program on the Pi. ``push`` is
 *passive*: something else calls kinomi, and kinomi notices when the call
 does not come. ``tag`` sums up other monitors.
@@ -59,6 +63,7 @@ does not come. ``tag`` sums up other monitors.
    tcp
    ping
    dns
+   ntp
    push
    command
    domain
@@ -75,7 +80,7 @@ These keys work in every monitor file, before the type's own section
 .. code-block:: toml
 
    config_version = 1
-   type = "http"                  # http | tcp | ping | dns | push | command | domain | tag
+   type = "http"                  # http | tcp | ping | dns | ntp | push | command | domain | tag
    name = "My blog"               # shown on pages and in notifications, 1-100 characters
    description = "..."            # optional, shown on private pages only
    interval = "60s"               # how often to check; at least 10s (domain: 1h)

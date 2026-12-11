@@ -26,27 +26,62 @@ pub fn request(nonce: &[u8; 8]) -> [u8; PACKET] {
     packet
 }
 
-/// The server's receive and transmit time of a valid reply to `nonce`, in
-/// Unix milliseconds. `now` (Unix seconds) picks the NTP era (after 2036).
-pub fn parse_reply(packet: &[u8], nonce: &[u8; 8], now: i64) -> Option<(i64, i64)> {
+/// A valid reply: the server's receive and transmit time (Unix
+/// milliseconds) and its stratum (1: it has a reference clock).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reply {
+    pub receive: i64,
+    pub transmit: i64,
+    pub stratum: u8,
+}
+
+/// Why a reply was not taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rejected {
+    /// Not a server reply to this request (or not NTP): wait for another.
+    Ignored,
+    /// The server answered, but its clock is not synchronized (leap
+    /// indicator 3, stratum 16).
+    Unsynchronized,
+    /// Stratum 0: a "kiss-o'-death" (rate limit, access denied).
+    KissOfDeath,
+}
+
+/// A reply to `nonce`. `now` (Unix seconds) picks the NTP era (after 2036).
+pub fn parse_reply(packet: &[u8], nonce: &[u8; 8], now: i64) -> Result<Reply, Rejected> {
     if packet.len() < PACKET {
-        return None;
+        return Err(Rejected::Ignored);
     }
     let leap = packet[0] >> 6;
     let version = (packet[0] >> 3) & 7;
     let mode = packet[0] & 7;
     let stratum = packet[1];
-    // Leap 3: the server's clock is not synchronized. Stratum 0 is a
-    // kiss-o'-death (rate limit, access denied), 16 unsynchronized.
-    if leap == 3 || !(3..=4).contains(&version) || mode != 4 || !(1..=15).contains(&stratum) {
-        return None;
+    if !(3..=4).contains(&version) || mode != 4 || packet[24..32] != nonce[..] {
+        return Err(Rejected::Ignored);
     }
-    if packet[24..32] != nonce[..] {
-        return None;
+    if stratum == 0 {
+        return Err(Rejected::KissOfDeath);
     }
-    let receive = timestamp(&packet[32..40], now)?;
-    let transmit = timestamp(&packet[40..48], now)?;
-    Some((receive, transmit))
+    if leap == 3 || stratum > 15 {
+        return Err(Rejected::Unsynchronized);
+    }
+    let receive = timestamp(&packet[32..40], now).ok_or(Rejected::Ignored)?;
+    let transmit = timestamp(&packet[40..48], now).ok_or(Rejected::Ignored)?;
+    Ok(Reply {
+        receive,
+        transmit,
+        stratum,
+    })
+}
+
+/// The result of one exchange.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Answer {
+    /// How far the system clock is behind the server (negative: ahead).
+    pub offset_ms: i64,
+    /// Round trip, without the server's processing time.
+    pub delay_ms: i64,
+    pub stratum: u8,
 }
 
 /// An NTP timestamp (32 bits seconds since 1900, 32 bits fraction) in Unix
@@ -79,10 +114,11 @@ fn unix_ms(t: SystemTime) -> i64 {
 /// Ask `server` once, within `timeout`: the offset of the system clock in
 /// milliseconds, or kinomi's own error class.
 pub fn query(server: &str, timeout: Duration) -> Result<i64, &'static str> {
-    query_port(server, PORT, timeout)
+    exchange(server, PORT, timeout).map(|a| a.offset_ms)
 }
 
-fn query_port(server: &str, port: u16, timeout: Duration) -> Result<i64, &'static str> {
+/// One request to `server` (port `port`), within `timeout`.
+pub fn exchange(server: &str, port: u16, timeout: Duration) -> Result<Answer, &'static str> {
     let start = Instant::now();
     let addr = *resolve(server, port, timeout)?
         .first()
@@ -112,14 +148,23 @@ fn query_port(server: &str, port: u16, timeout: Duration) -> Result<i64, &'stati
         socket.set_read_timeout(Some(left)).map_err(|_| "timeout")?;
         let n = socket.recv(&mut buf).map_err(|_| "timeout")?;
         let t4 = unix_ms(SystemTime::now());
-        if let Some((t2, t3)) = parse_reply(&buf[..n], &nonce, t4 / 1000) {
-            // A reply that took longer than the request was out is bogus.
-            let delay = (t4 - t1) - (t3 - t2);
-            if delay < 0 || delay > i64::try_from(timeout.as_millis()).unwrap_or(i64::MAX) {
-                return Err("invalid reply");
-            }
-            return Ok(offset_ms(t1, t2, t3, t4));
+        let reply = match parse_reply(&buf[..n], &nonce, t4 / 1000) {
+            Ok(reply) => reply,
+            Err(Rejected::Ignored) => continue,
+            Err(Rejected::Unsynchronized) => return Err("server not synchronized"),
+            Err(Rejected::KissOfDeath) => return Err("server refused (kiss-o'-death)"),
+        };
+        let (t2, t3) = (reply.receive, reply.transmit);
+        // A reply that took longer than the request was out is bogus.
+        let delay = (t4 - t1) - (t3 - t2);
+        if delay < 0 || delay > i64::try_from(timeout.as_millis()).unwrap_or(i64::MAX) {
+            return Err("invalid reply");
         }
+        return Ok(Answer {
+            offset_ms: offset_ms(t1, t2, t3, t4),
+            delay_ms: delay,
+            stratum: reply.stratum,
+        });
     }
 }
 
@@ -154,28 +199,45 @@ mod tests {
         let nonce = [1, 2, 3, 4, 5, 6, 7, 8];
         let t = NOW * 1000 + 250;
         let good = reply(&nonce, t, t + 5);
-        assert_eq!(parse_reply(&good, &nonce, NOW), Some((t, t + 5)));
+        let ok = |receive, transmit| {
+            Ok(Reply {
+                receive,
+                transmit,
+                stratum: 2,
+            })
+        };
+        assert_eq!(parse_reply(&good, &nonce, NOW), ok(t, t + 5));
         // After 2036 (NTP era 1), with the clock telling the era.
         let later = 2_200_000_000_i64 * 1000;
         assert_eq!(
             parse_reply(&reply(&nonce, later, later), &nonce, 2_200_000_000),
-            Some((later, later))
+            ok(later, later)
         );
         let bad = |change: &dyn Fn(&mut Vec<u8>)| {
             let mut p = good.clone();
             change(&mut p);
             parse_reply(&p, &nonce, NOW)
         };
-        assert_eq!(bad(&|p| p.truncate(47)), None);
-        assert_eq!(bad(&|p| p[24] ^= 1), None, "other nonce");
-        assert_eq!(bad(&|p| p[0] = (4 << 3) | 3), None, "not a server reply");
-        assert_eq!(bad(&|p| p[0] |= 3 << 6), None, "server unsynchronized");
-        assert_eq!(bad(&|p| p[1] = 0), None, "kiss-o'-death");
-        assert_eq!(bad(&|p| p[1] = 16), None);
-        assert_eq!(bad(&|p| p[40..48].fill(0)), None, "no transmit time");
+        let ignored = Err(Rejected::Ignored);
+        assert_eq!(bad(&|p| p.truncate(47)), ignored);
+        assert_eq!(bad(&|p| p[24] ^= 1), ignored, "other nonce");
+        assert_eq!(bad(&|p| p[0] = (4 << 3) | 3), ignored, "not a server reply");
+        assert_eq!(bad(&|p| p[40..48].fill(0)), ignored, "no transmit time");
+        // Answers of a server that cannot help.
+        assert_eq!(bad(&|p| p[0] |= 3 << 6), Err(Rejected::Unsynchronized));
+        assert_eq!(bad(&|p| p[1] = 16), Err(Rejected::Unsynchronized));
+        assert_eq!(bad(&|p| p[1] = 0), Err(Rejected::KissOfDeath));
+        // ... but only if they answer this request.
+        assert_eq!(
+            bad(&|p| {
+                p[1] = 0;
+                p[24] ^= 1
+            }),
+            ignored
+        );
         // Version 3 servers are fine; longer packets (extensions) too.
-        assert!(bad(&|p| p[0] = (3 << 3) | 4).is_some());
-        assert!(bad(&|p| p.extend_from_slice(&[0; 20])).is_some());
+        assert!(bad(&|p| p[0] = (3 << 3) | 4).is_ok());
+        assert!(bad(&|p| p.extend_from_slice(&[0; 20])).is_ok());
     }
 
     #[test]
@@ -203,14 +265,17 @@ mod tests {
             server.send_to(&reply(&[0; 8], now, now), from).unwrap();
             server.send_to(&reply(&nonce, now, now), from).unwrap();
         });
-        let offset = query_port("127.0.0.1", addr.port(), Duration::from_secs(2)).unwrap();
+        let answer = exchange("127.0.0.1", addr.port(), Duration::from_secs(2)).unwrap();
+        let offset = answer.offset_ms;
         assert!((3_599_000..=3_601_000).contains(&offset), "{offset}");
+        assert_eq!(answer.stratum, 2);
+        assert!((0..1000).contains(&answer.delay_ms));
         // Nobody answers: a timeout, within the time given.
         let silent = UdpSocket::bind("127.0.0.1:0").unwrap();
         let start = Instant::now();
         let port = silent.local_addr().unwrap().port();
         assert_eq!(
-            query_port("127.0.0.1", port, Duration::from_millis(300)),
+            exchange("127.0.0.1", port, Duration::from_millis(300)).map(|a| a.offset_ms),
             Err("timeout")
         );
         assert!(start.elapsed() < Duration::from_secs(2));

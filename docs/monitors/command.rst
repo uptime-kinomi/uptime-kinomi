@@ -50,7 +50,7 @@ allowed, and without that list every command monitor is an error:
    [commands]
    allow = [
      "/usr/lib/nagios/plugins/check_disk",
-     "/usr/lib/nagios/plugins/check_ntp_time",
+     "/usr/lib/nagios/plugins/check_load",
      "checks/backup-age.sh",
    ]
 
@@ -92,8 +92,8 @@ single programs where you can:
   are accepted;
 * command monitors when kinomi runs as root.
 
-Disk space, NTP, mail: the monitoring plugins
----------------------------------------------
+Disk space, load and more: the monitoring plugins
+-------------------------------------------------
 
 The ``monitoring-plugins`` package contains ready-made checks. An
 administrator installs it once:
@@ -126,12 +126,11 @@ listed in ``allow``):
 
    * - What
      - ``program`` and ``args``
-   * - The Pi's clock is right (within 0.5 s / 2 s)
-     - ``check_ntp_time``, ``["-H", "pool.ntp.org", "-w", "0.5", "-c", "2"]``
-   * - A mail server with STARTTLS and its certificate
-     - ``check_smtp``, ``["-H", "mail.example.org", "-p", "587", "-S", "-D", "21,7"]``
    * - The load of the Pi
      - ``check_load``, ``["-w", "2,1.5,1", "-c", "4,3,2"]``
+
+The clock (:doc:`ntp`) and mail servers with STARTTLS (:doc:`tcp`) need
+no plugin since kinomi 1.5.
 
 ``/usr/lib/nagios/plugins/check_disk --help`` (and so on) explains every
 plugin's options.

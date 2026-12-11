@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use serde::Deserialize;
 
+use super::starttls::{self, Protocol};
 use super::{Check, CheckResult, is_valid_host, tls};
 use crate::clock;
 use crate::config::FileProblems;
@@ -22,6 +23,7 @@ pub struct TcpFile {
     port: u16,
     expected_banner: Option<String>,
     tls: Option<bool>,
+    starttls: Option<Protocol>,
     tls_verify: Option<bool>,
     tls_expiry_warn: Option<Dur>,
     tls_expiry_fail: Option<Dur>,
@@ -32,6 +34,9 @@ pub struct TcpCheck {
     port: u16,
     banner: Option<Vec<u8>>,
     tls: Option<Tls>,
+    /// TLS after the plain-text part of this protocol (else from the
+    /// first byte).
+    starttls: Option<Protocol>,
     timeout: Duration,
 }
 
@@ -59,7 +64,10 @@ pub fn build(file: TcpFile, timeout: Duration, p: &mut FileProblems) -> Option<T
             ));
         }
     }
-    let tls = if file.tls.unwrap_or(false) {
+    if file.tls == Some(true) && file.starttls.is_some() {
+        p.error("tcp.tls = true and tcp.starttls exclude each other (starttls already means TLS)");
+    }
+    let tls = if file.tls.unwrap_or(false) || file.starttls.is_some() {
         let verify = file.tls_verify.unwrap_or(true);
         if !verify {
             p.warning("tcp.tls_verify = false: certificate errors are ignored");
@@ -74,7 +82,7 @@ pub fn build(file: TcpFile, timeout: Duration, p: &mut FileProblems) -> Option<T
             || file.tls_expiry_warn.is_some()
             || file.tls_expiry_fail.is_some()
         {
-            p.error("tcp.tls_* options need tls = true");
+            p.error("tcp.tls_* options need tls = true or starttls");
         }
         None
     };
@@ -83,6 +91,7 @@ pub fn build(file: TcpFile, timeout: Duration, p: &mut FileProblems) -> Option<T
         port: file.port,
         banner: file.expected_banner.map(String::into_bytes),
         tls,
+        starttls: file.starttls,
         timeout,
     })
 }
@@ -124,6 +133,9 @@ impl Check for TcpCheck {
             let mut reader = &stream;
             return self.banner_result(&stream, &mut reader, latency, remaining(), "connected");
         };
+        if let Some(protocol) = self.starttls {
+            return self.starttls_check(&stream, protocol, tls, start);
+        }
         let conn = match tls::handshake(&stream, &self.host, tls.verify, remaining()) {
             Ok(conn) => conn,
             Err(msg) => return CheckResult::fail(Some(start.elapsed()), msg),
@@ -154,6 +166,51 @@ impl Check for TcpCheck {
 }
 
 impl TcpCheck {
+    /// STARTTLS: the plain-text part (with `expected_banner` checked on the
+    /// greeting), then the handshake and the certificate checks.
+    fn starttls_check(
+        &self,
+        stream: &TcpStream,
+        protocol: Protocol,
+        tls: &Tls,
+        start: Instant,
+    ) -> CheckResult {
+        let deadline = start + self.timeout;
+        let helo = crate::notifiers::smtp::helo_name();
+        let greeting = match starttls::negotiate(stream, protocol, &helo, deadline) {
+            Ok(greeting) => greeting,
+            Err(msg) => return CheckResult::fail(Some(start.elapsed()), msg),
+        };
+        if self
+            .banner
+            .as_ref()
+            .is_some_and(|b| !greeting.starts_with(b))
+        {
+            return CheckResult::fail(Some(start.elapsed()), "unexpected banner");
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        let mut conn = match tls::handshake(stream, &self.host, tls.verify, left) {
+            Ok(conn) => conn,
+            Err(msg) => return CheckResult::fail(Some(start.elapsed()), msg),
+        };
+        let latency = start.elapsed();
+        let not_after = tls::leaf_not_after(&conn);
+        let _ = tls::write(&mut conn, stream, deadline, protocol.goodbye());
+        let ok = if self.banner.is_some() {
+            "banner ok"
+        } else {
+            "STARTTLS ok"
+        };
+        let now = clock::unix_seconds(SystemTime::now());
+        tls::rate_expiry(
+            CheckResult::up(latency, ok),
+            not_after,
+            now,
+            tls.warn,
+            tls.fail,
+        )
+    }
+
     /// The result after connecting (and the TLS handshake): `ok` without
     /// `expected_banner`, else the banner check through `reader`.
     fn banner_result(
@@ -223,7 +280,7 @@ fn read_banner(
     Ok(received)
 }
 
-fn is_timeout(e: &io::Error) -> bool {
+pub fn is_timeout(e: &io::Error) -> bool {
     matches!(
         e.kind(),
         io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
@@ -254,6 +311,7 @@ mod tests {
             port,
             banner: banner.map(|b| b.as_bytes().to_vec()),
             tls: None,
+            starttls: None,
             timeout: Duration::from_millis(timeout_ms),
         }
         .check()
@@ -347,6 +405,7 @@ mod tests {
             port: 80,
             banner: None,
             tls: None,
+            starttls: None,
             timeout: Duration::from_secs(5),
         }
         .check();
@@ -364,6 +423,7 @@ mod tests {
                 warn: Duration::from_secs(warn_days * 86400),
                 fail: Duration::ZERO,
             }),
+            starttls: None,
             timeout: Duration::from_secs(3),
         }
         .check()
@@ -419,6 +479,65 @@ mod tests {
         assert!(!build_text("tls = true\ntls_expiry_warn = \"30d\""));
         assert!(build_text("tls_verify = false"));
         assert!(build_text("tls = false\ntls_expiry_fail = \"1d\""));
+        // STARTTLS is TLS too, but not together with tls = true.
+        assert!(!build_text(
+            "starttls = \"imap\"\ntls_expiry_warn = \"30d\""
+        ));
+        assert!(build_text("starttls = \"smtp\"\ntls = true"));
+    }
+
+    #[test]
+    fn starttls_then_tls() {
+        use std::io::{BufRead, BufReader, Write};
+        // SMTP in plain text, then TLS with the test certificate.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(2) {
+                let mut stream = stream.unwrap();
+                stream.write_all(b"220 mail ESMTP\r\n").unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                for reply in [&b"250-mail\r\n250 STARTTLS\r\n"[..], b"220 go ahead\r\n"] {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    stream.write_all(reply).unwrap();
+                }
+                let config = tls::testing::server_config(tls::testing::GENERALIZED_CERT);
+                let mut conn = rustls::ServerConnection::new(config).unwrap();
+                while conn.is_handshaking() {
+                    if conn.complete_io(&mut stream).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        let check = |banner: Option<&str>| {
+            TcpCheck {
+                host: "localhost".into(),
+                port,
+                banner: banner.map(|b| b.as_bytes().to_vec()),
+                tls: Some(Tls {
+                    verify: false,
+                    warn: Duration::from_secs(14 * 86400),
+                    fail: Duration::ZERO,
+                }),
+                starttls: Some(Protocol::Smtp),
+                timeout: Duration::from_secs(5),
+            }
+            .check()
+        };
+        let result = check(None);
+        assert_eq!(result.status, Status::Up, "{}", result.msg);
+        assert_eq!(result.msg, "STARTTLS ok");
+        assert_eq!(result.cert_expires, Some(2_569_233_600));
+        // The banner is the plain-text greeting.
+        let wrong = check(Some("220 other"));
+        assert_eq!(
+            (wrong.status, wrong.msg.as_str()),
+            (Status::Fail, "unexpected banner")
+        );
     }
 
     #[test]
@@ -429,6 +548,7 @@ mod tests {
                 port: 22,
                 banner: None,
                 tls: None,
+                starttls: None,
                 timeout: Duration::ZERO,
             }
             .target()

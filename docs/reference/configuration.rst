@@ -109,7 +109,7 @@ Other files
      - Keys explained in
    * - ``monitors/``
      - :ref:`common-keys`, :doc:`/monitors/http`, :doc:`/monitors/tcp`,
-       :doc:`/monitors/ping`, :doc:`/monitors/dns`, :doc:`/monitors/push`,
+       :doc:`/monitors/ping`, :doc:`/monitors/dns`, :doc:`/monitors/ntp`, :doc:`/monitors/push`,
        :doc:`/monitors/command`, :doc:`/monitors/domain`, :doc:`/monitors/tag`
    * - ``notifications/``
      - :doc:`/notifications/index`, :doc:`/notifications/ntfy`,

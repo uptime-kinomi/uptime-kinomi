@@ -55,7 +55,7 @@ src/
 │   ├── duration.rs        "30s" / "5m" parsing
 │   └── secret.rs          inline vs *_file secrets, permission checks
 ├── paths.rs               config-dir resolution, default directories (XDG, /run/user/<uid>)
-├── monitors/              one file per type: http.rs, tcp.rs, ping.rs, dns.rs, push.rs, command.rs, domain.rs, tag.rs (+ tls.rs for certificates, json.rs for JSON checks and RDAP answers)
+├── monitors/              one file per type: http.rs, tcp.rs, ping.rs, dns.rs, push.rs, command.rs, domain.rs, tag.rs, ntp.rs (+ tls.rs for certificates, starttls.rs for tcp's STARTTLS, json.rs for JSON checks and RDAP answers)
 ├── notifiers/             one file per type: webhook.rs, ntfy.rs, gotify.rs, telegram.rs, smtp.rs (+ sender thread in mod.rs)
 ├── scheduler.rs           time grid, bounded queue, workers, round-robin under overload, pause detection
 ├── state.rs               state machine (UP/WARN/PENDING/DOWN/MAINTENANCE)

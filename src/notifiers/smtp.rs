@@ -148,12 +148,6 @@ pub fn build(file: SmtpFile, ctx: &Context, p: &mut FileProblems) -> Option<Smtp
             "smtp.to: '{bad}' is not an e-mail address like admin@example.org"
         ));
     }
-    let name = crate::gap::hostname();
-    let helo = if is_valid_host(&name) {
-        name
-    } else {
-        "localhost".into()
-    };
     Some(Smtp {
         host,
         port,
@@ -162,8 +156,18 @@ pub fn build(file: SmtpFile, ctx: &Context, p: &mut FileProblems) -> Option<Smtp
         login,
         from: file.from,
         to: file.to,
-        helo,
+        helo: helo_name(),
     })
+}
+
+/// The name kinomi gives in `EHLO`: the host name, if it is a valid one.
+pub fn helo_name() -> String {
+    let name = crate::gap::hostname();
+    if is_valid_host(&name) {
+        name
+    } else {
+        "localhost".into()
+    }
 }
 
 impl Target for Smtp {

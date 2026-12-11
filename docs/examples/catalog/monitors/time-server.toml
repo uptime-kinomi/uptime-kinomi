@@ -1,0 +1,12 @@
+# Does the time server answer, and is this Pi's clock right? A Pi has no
+# battery-backed clock: after a power cut it is wrong until NTP has run.
+config_version = 1
+type = "ntp"
+name = "Clock (pool.ntp.org)"
+interval = "15m"
+timeout = "5s"
+
+[ntp]
+host = "pool.ntp.org"
+offset_warn = "500ms"          # WARN when the Pi is further off
+offset_fail = "2s"             # failure when it is further off than this

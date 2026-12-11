@@ -19,7 +19,8 @@ see [compatibility and updates](https://kinomi.readthedocs.io/en/stable/referenc
 ## What it does
 
 - 🌐 **Watches websites and servers:** HTTP(S) status codes, keywords,
-  values in JSON answers, response time, TCP ports, ping, DNS records, and
+  values in JSON answers, response time, TCP ports (also with TLS or
+  STARTTLS), ping, DNS records, time servers, and
   anything a script or Nagios plugin can test.
 - 🔒 **Warns before your certificate or your domain expires** (web
   servers, ports with TLS such as IMAPS, domain registrations via RDAP).

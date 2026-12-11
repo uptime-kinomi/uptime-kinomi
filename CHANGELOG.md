@@ -14,6 +14,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   SMTP client on the existing rustls setup: no new dependency, no
   external program. TLS is never skipped and a password is never sent
   unencrypted. Server replies are fuzzed (`smtp_reply` target).
+- `tcp` monitors: `starttls = "smtp"`, `"imap"` or `"pop3"` for servers
+  that greet in plain text and switch to TLS (ports 587/25, 143, 110):
+  the certificate checks of `tls = true`, without logging in. A server
+  that does not offer STARTTLS fails the check.
+- `ntp` monitors: does a time server answer, and how far is this
+  system's clock from it (`offset_warn`, default 1 s; `offset_fail`).
 
 ### Changed
 

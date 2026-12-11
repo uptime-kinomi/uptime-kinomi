@@ -1,0 +1,13 @@
+# The submission port of a mail server, where mail programs send their
+# mail: it greets in plain text and switches to TLS (STARTTLS). kinomi
+# checks both, and the certificate, without logging in.
+config_version = 1
+type = "tcp"
+name = "Mail submission (STARTTLS)"
+interval = "5m"
+
+[tcp]
+host = "mail.example.org"
+port = 587
+starttls = "smtp"              # smtp | imap (port 143) | pop3 (port 110)
+tls_expiry_warn = "21d"

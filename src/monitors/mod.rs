@@ -10,8 +10,10 @@ pub mod dns;
 pub mod domain;
 pub mod http;
 pub mod json;
+pub mod ntp;
 pub mod ping;
 pub mod push;
+pub mod starttls;
 pub mod tag;
 pub mod tcp;
 pub mod tls;
@@ -146,6 +148,7 @@ pub enum Kind {
     Command,
     Domain,
     Tag,
+    Ntp,
 }
 
 impl Kind {
@@ -159,6 +162,7 @@ impl Kind {
             Kind::Command => "command",
             Kind::Domain => "domain",
             Kind::Tag => "tag",
+            Kind::Ntp => "ntp",
         }
     }
 }
@@ -187,6 +191,7 @@ struct MonitorFile {
     command: Option<command::CommandFile>,
     domain: Option<domain::DomainFile>,
     tag: Option<tag::TagFile>,
+    ntp: Option<ntp::NtpFile>,
 }
 
 /// Context for building a monitor from its file.
@@ -293,6 +298,7 @@ pub fn parse(id: &str, text: &str, ctx: &Context, p: &mut FileProblems) -> Optio
         (Kind::Command, raw.command.is_some()),
         (Kind::Domain, raw.domain.is_some()),
         (Kind::Tag, raw.tag.is_some()),
+        (Kind::Ntp, raw.ntp.is_some()),
     ];
     for (kind, present) in tables {
         if present && kind != raw.kind {
@@ -330,6 +336,7 @@ pub fn parse(id: &str, text: &str, ctx: &Context, p: &mut FileProblems) -> Optio
                     ping: raw.ping,
                     command: raw.command,
                     domain: raw.domain,
+                    ntp: raw.ntp,
                 },
                 timeout,
                 ctx,
@@ -368,6 +375,7 @@ struct Tables {
     ping: Option<ping::PingFile>,
     command: Option<command::CommandFile>,
     domain: Option<domain::DomainFile>,
+    ntp: Option<ntp::NtpFile>,
 }
 
 fn build_check(
@@ -409,6 +417,10 @@ fn build_check(
         },
         Kind::Domain => match tables.domain {
             Some(file) => domain::build(file, timeout.0, p).map(|c| Box::new(c) as Box<dyn Check>),
+            None => missing(p),
+        },
+        Kind::Ntp => match tables.ntp {
+            Some(file) => ntp::build(file, timeout.0, p).map(|c| Box::new(c) as Box<dyn Check>),
             None => missing(p),
         },
         // Handled by the caller.

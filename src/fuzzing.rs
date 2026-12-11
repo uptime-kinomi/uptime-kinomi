@@ -210,12 +210,13 @@ pub fn ntp(data: &[u8]) {
     let nonce: [u8; 8] = data[..8].try_into().unwrap_or_default();
     let now = i64::from_be_bytes(data[8..16].try_into().unwrap_or_default()) >> 16;
     let packet = &data[16..];
-    if let Some((receive, transmit)) = crate::ntp::parse_reply(packet, &nonce, now) {
+    if let Ok(reply) = crate::ntp::parse_reply(packet, &nonce, now) {
         assert_eq!(packet[24..32], nonce);
         assert_eq!(packet[0] & 7, 4);
+        assert!((1..=15).contains(&reply.stratum));
         // Within half an era of the clock; +1 s: a fraction just below a
         // second rounds up to the next one.
-        for t in [receive, transmit] {
+        for t in [reply.receive, reply.transmit] {
             assert!(
                 (t.div_euclid(1000) - now).abs() <= (1 << 31) + 1,
                 "{t} {now}"

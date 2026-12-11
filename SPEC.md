@@ -210,7 +210,7 @@ notifications = ["phone"]            # built-in default [] (none)
 
 ```toml
 config_version = 1
-type = "http"                 # http | tcp | dns | push | ping | command | domain | tag
+type = "http"                 # http | tcp | dns | push | ping | command | domain | tag | ntp
 name = "My blog"              # display name, 1-100 characters (HTML-escaped on output)
 description = "..."           # optional, max 1000 characters, shown on private pages only
 interval = "60s"              # min "10s"; domain monitors: default "12h", min "1h" (§4.9)
@@ -407,6 +407,7 @@ type = "tcp"
 host = "mail.example.org"
 port = 993
 tls = true                  # default false
+# starttls = "imap"         # since 1.5, instead of tls = true: smtp | imap | pop3 (see below)
 expected_banner = "* OK"    # optional; read through TLS
 tls_verify = true           # default; false warns
 tls_expiry_warn = "14d"     # default; WARN when the certificate expires within this time; "0s" off
@@ -425,8 +426,24 @@ tls_expiry_fail = "0s"      # fail when the certificate expires within this time
   `http` there is no second handshake and no cache: one handshake per
   check. It is logged as `cert_expires=YYYY-MM-DD`. Only the validity
   dates of the leaf certificate are read, with the existing (fuzzed) reader.
-- Only implicit TLS. STARTTLS (a plain-text greeting first, as on SMTP port
-  25/587 or IMAP port 143) is not supported.
+- **STARTTLS** (since 1.5): `starttls = "smtp"`, `"imap"` or `"pop3"`
+  instead of `tls = true` for servers that greet in plain text first (SMTP
+  on port 25/587, IMAP on 143, POP3 on 110). kinomi speaks the plain-text
+  part (SMTP: greeting `220`, `EHLO` with the host name, `STARTTLS` in the
+  extensions, `STARTTLS` → `220`; IMAP: greeting `* OK`, `a1 STARTTLS` →
+  `a1 OK`, untagged lines in between are skipped; POP3: greeting `+OK`,
+  `STLS` → `+OK`), then does the handshake and the certificate checks as
+  with `tls = true`, and ends the session (`QUIT`, `a2 LOGOUT`) without
+  logging in. Anything the server sends after its "go ahead" and before
+  the handshake fails the check (plain-text injection, CVE-2011-0411).
+  `expected_banner` is compared with the first line of the plain-text
+  greeting (for SMTP: `220 ...`). Lines are read up to 2048 bytes, SMTP
+  replies with the fuzzed parser of the `smtp` notifier (§5.3), at most
+  64 lines; all within `timeout`. `tls = true` and `starttls` together are
+  a `check-config` error. Messages: `STARTTLS ok` (or `banner ok`), with
+  the certificate classes and expiry rating as above, and `unexpected
+  greeting`, `EHLO refused`, `STARTTLS not offered`, `STARTTLS refused`,
+  `invalid reply`, `connection closed`, `timeout`.
 - Messages: `TLS ok`, `banner ok` (with `expected_banner`), WARN
   `TLS ok, certificate expires in 10 days` (or `banner ok, ...`), WARN
   `TLS ok, certificate check failed` (no readable leaf certificate), and
@@ -853,10 +870,41 @@ its web server, database and payment API.
   for the tag monitor and set `notifications = []` on its members.
 - Compatibility: a new monitor type, a 1.x minor release (§16).
 
-### 4.11 Planned for later versions
+### 4.11 `ntp` — time server (since 1.5)
 
-- `smtp` and `imap` with STARTTLS, `mqtt`, `udp`, `ntp`, a local `system`
-  monitor (free disk space, temperature) without an external program.
+```toml
+type = "ntp"
+[ntp]
+host = "pool.ntp.org"     # IP or host name; port 123
+offset_warn = "1s"        # default; WARN when this system's clock is further off; "0s" off
+offset_fail = "0s"        # default off; fail when the clock is further off
+```
+
+- One SNTP request (RFC 4330) per check with the client of `[time]
+  ntp_server` (§10.1): random nonce, a reply is only taken if it echoes
+  it, comes from the server, is a server reply of version 3 or 4, and has
+  a plausible round trip (fuzz target `ntp`). The latency is the round
+  trip without the server's processing time.
+- **Two questions in one:** does the server answer with a synchronized
+  clock, and how far is the clock of the system kinomi runs on from it
+  (the offset: positive when this system is behind)? For a Pi without a
+  real-time clock, the offset tells whether its own time is right, as
+  `check_ntp_time` does.
+- kinomi never sets the clock (§10.6).
+
+| Result | `msg` |
+|---|---|
+| UP | `stratum 2, offset +3 ms` |
+| WARN | `stratum 2, offset -1.2 s, clock off` (beyond `offset_warn`) |
+| FAIL | `stratum 2, offset +5.0 s, clock off` (beyond `offset_fail`) |
+| FAIL | `server not synchronized` (leap indicator 3 or stratum 16), `server refused (kiss-o'-death)` (stratum 0: rate limit or access denied), `invalid reply`, `timeout`, `host not found`, `network unreachable` |
+
+- Compatibility: a new monitor type, a 1.x minor release (§16).
+
+### 4.12 Planned for later versions
+
+- `mqtt`, `udp`, a local `system` monitor (free disk space, temperature)
+  without an external program.
 
 ## 5. Notifications
 
@@ -1695,7 +1743,8 @@ notifications = ["phone"]    # default: [defaults] notifications
    of network data is fuzzed in CI (`fuzz/`): HTTP requests and routing,
    Basic Auth, push, redirect targets, DNS responses, certificates, release
    metadata, JSON responses (compared with `serde_json`), ICMP echo replies,
-   RDAP answers, SNTP replies, SMTP replies. So are the parsers of configuration, log and state files. HTTP
+   RDAP answers, SNTP replies (also of `ntp` monitors), SMTP replies (also
+   for STARTTLS of `tcp` monitors). So are the parsers of configuration, log and state files. HTTP
    responses are parsed by ureq.
 3. Nothing fetched from monitored targets is stored, displayed or forwarded,
    only kinomi's own summary. The output of `command` programs is not read
@@ -1885,8 +1934,8 @@ enable the timer by default (`--no-auto-update`, `kinomi_auto_update: false`).
 | ✅ **v1.2** | `ping` (§4.7), `command` (§4.8), TLS for `tcp` (§4.4) |
 | ✅ **v1.3** | `domain` (§4.9), `tag` (§4.10) |
 | ✅ **v1.4** | favicon with the page's state (§8.2), gap detection with an NTP clock check (§10.7, §10.1) |
-| **v1.5** | `smtp` notifier (e-mail, §5.3) |
-| later | §4.11 (incl. STARTTLS for `tcp` monitors), `.deb` packages, uptime-kuma config importer |
+| **v1.5** | `smtp` notifier (e-mail, §5.3), STARTTLS for `tcp` (§4.4), `ntp` (§4.11) |
+| later | §4.12, `.deb` packages, uptime-kuma config importer |
 
 ---
 
