@@ -165,6 +165,9 @@ Messages you may see
    * - ``unexpected greeting``, ``EHLO refused``, ``invalid reply``
      - The server does not speak the protocol given in ``starttls``
        (wrong port?), or is not ready (e.g. SMTP ``421``).
+   * - ``connection closed``
+     - With ``starttls``: the server closed the connection during the
+       plain-text part.
    * - ``timeout waiting for banner`` / ``connection closed before banner``
      - The server accepted the connection but did not greet.
    * - ``connection refused``

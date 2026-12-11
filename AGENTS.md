@@ -77,7 +77,7 @@ src/
 │   └── push.rs            push endpoint
 ├── heartbeat.rs           outbound heartbeat
 ├── gap.rs                 gap detection: end of the previous run, trusted clock, gap length
-├── ntp.rs                 SNTP client: offset of the system clock ([time] ntp_server)
+├── ntp.rs                 SNTP client: offset of the system clock ([time] ntp_server, ntp monitors)
 ├── clock.rs               UTC formatting, clock plausibility, jump detection
 ├── encoding.rs            base64 variants, JSON strings, constant-time comparison
 └── update.rs              self-update: signed checksums, download, test run, atomic replace

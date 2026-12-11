@@ -117,8 +117,8 @@ Then, with ``"/usr/lib/nagios/plugins/check_disk"`` in ``allow``:
    program = "/usr/lib/nagios/plugins/check_disk"
    args = ["-w", "20%", "-c", "10%", "-p", "/"]
 
-WARN below 20 % free space, failure below 10 %. Some more (each one
-listed in ``allow``):
+WARN below 20 % free space, failure below 10 %. Another one (also listed
+in ``allow``):
 
 .. list-table::
    :header-rows: 1

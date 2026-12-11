@@ -199,7 +199,7 @@ pub fn x509(data: &[u8]) {
     let _ = monitors::tls::cert_not_after(data);
 }
 
-/// An SNTP reply (`[time] ntp_server`): the first 8 bytes are the nonce of
+/// An SNTP reply (`[time] ntp_server`, `ntp` monitors): the first 8 bytes are the nonce of
 /// the request, the next 8 the client's clock (Unix seconds), then the
 /// packet. A reply is only accepted with the nonce echoed, and its times
 /// are within one NTP era of the clock.
@@ -226,9 +226,11 @@ pub fn ntp(data: &[u8]) {
     let _ = crate::ntp::offset_ms(now, now, now, now);
 }
 
-/// What a mail server sends to the `smtp` notifier: replies one after the
-/// other, as the client takes them from its buffer.
-pub fn smtp_reply(data: &[u8]) {
+/// What a mail server sends: SMTP replies (`smtp` notifier, STARTTLS of
+/// `tcp` monitors) one after the other as the client takes them from its
+/// buffer, and the same bytes as IMAP and POP3 lines (STARTTLS).
+pub fn mail_reply(data: &[u8]) {
+    use crate::monitors::starttls::{Protocol, classify, take_line};
     use crate::notifiers::smtp::{extensions, take_reply};
     let mut rest = data;
     while let Ok(Some(reply)) = take_reply(rest) {
@@ -237,6 +239,15 @@ pub fn smtp_reply(data: &[u8]) {
         assert!(!reply.lines.is_empty() && reply.lines.len() <= 64);
         let _ = extensions(&reply.lines);
         rest = &rest[reply.used..];
+    }
+    let mut rest = data;
+    while let Ok(Some((line, used))) = take_line(rest) {
+        assert!(used > line.len() && used <= rest.len() && line.len() <= 2048);
+        assert!(!line.contains(&b'\n'));
+        for protocol in [Protocol::Imap, Protocol::Pop3] {
+            let _ = classify(protocol, &line);
+        }
+        rest = &rest[used..];
     }
 }
 
@@ -495,7 +506,7 @@ pub const TARGETS: &[(&str, Target)] = &[
     ("icmp", icmp),
     ("rdap", rdap),
     ("ntp", ntp),
-    ("smtp_reply", smtp_reply),
+    ("mail_reply", mail_reply),
     ("release", release),
     ("auth", auth),
     ("config", config),

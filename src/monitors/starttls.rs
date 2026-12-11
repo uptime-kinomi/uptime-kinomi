@@ -36,6 +36,41 @@ impl Protocol {
     }
 }
 
+/// One line at the start of `buf`, without its line end, and the bytes it
+/// took; `Ok(None)`: more data needed. At most [`MAX_LINE`] bytes.
+pub fn take_line(buf: &[u8]) -> Result<Option<(Vec<u8>, usize)>, &'static str> {
+    match buf.iter().position(|&b| b == b'\n') {
+        Some(end) if end > MAX_LINE => Err("invalid reply"),
+        Some(end) => {
+            let line = buf[..end].strip_suffix(b"\r").unwrap_or(&buf[..end]);
+            Ok(Some((line.to_vec(), end + 1)))
+        }
+        None if buf.len() > MAX_LINE => Err("invalid reply"),
+        None => Ok(None),
+    }
+}
+
+/// The meaning of an IMAP or POP3 line (`None`: something else).
+#[derive(Debug, PartialEq, Eq)]
+pub enum Answer {
+    Ok,
+    Refused,
+    /// IMAP: an untagged line (`* ...`) before the answer.
+    Untagged,
+}
+
+/// The answer to `a1 STARTTLS` (IMAP) or `STLS` (POP3).
+pub fn classify(protocol: Protocol, line: &[u8]) -> Option<Answer> {
+    match protocol {
+        Protocol::Imap if starts_with_ignore_case(line, b"a1 OK") => Some(Answer::Ok),
+        Protocol::Imap if starts_with_ignore_case(line, b"a1 ") => Some(Answer::Refused),
+        Protocol::Imap if line.starts_with(b"* ") => Some(Answer::Untagged),
+        Protocol::Pop3 if line.starts_with(b"+OK") => Some(Answer::Ok),
+        Protocol::Pop3 if line.starts_with(b"-ERR") => Some(Answer::Refused),
+        _ => None,
+    }
+}
+
 struct Plain<'a> {
     sock: &'a TcpStream,
     /// Received, not yet used.
@@ -77,35 +112,38 @@ impl Plain<'_> {
             .map_err(|_| "connection closed")
     }
 
-    /// One line without its line end.
-    fn line(&mut self) -> Result<Vec<u8>, &'static str> {
+    /// Read more until a line end arrived (or the buffer is over the
+    /// limit), so a server sending one byte at a time does not cost a
+    /// parse of the whole buffer each.
+    fn fill_line(&mut self) -> Result<(), &'static str> {
         loop {
-            if let Some(end) = self.buf.iter().position(|&b| b == b'\n') {
-                if end > MAX_LINE {
-                    return Err("invalid reply");
-                }
-                let mut line: Vec<u8> = self.buf.drain(..=end).collect();
-                line.pop();
-                if line.last() == Some(&b'\r') {
-                    line.pop();
-                }
-                return Ok(line);
-            }
-            if self.buf.len() > MAX_LINE {
-                return Err("invalid reply");
-            }
+            let before = self.buf.len();
             self.fill()?;
+            if self.buf[before..].contains(&b'\n') || self.buf.len() > MAX_LINE * MAX_LINES {
+                return Ok(());
+            }
         }
     }
 
-    /// One SMTP reply: its code, and its first line as the server sent it.
+    /// One line without its line end.
+    fn line(&mut self) -> Result<Vec<u8>, &'static str> {
+        loop {
+            if let Some((line, used)) = take_line(&self.buf)? {
+                self.buf.drain(..used);
+                return Ok(line);
+            }
+            self.fill_line()?;
+        }
+    }
+
+    /// One SMTP reply: its code and the text of its lines.
     fn smtp_reply(&mut self) -> Result<(u16, Vec<Vec<u8>>), &'static str> {
         loop {
             if let Some(reply) = take_reply(&self.buf).map_err(|_| "invalid reply")? {
                 self.buf.drain(..reply.used);
                 return Ok((reply.code, reply.lines));
             }
-            self.fill()?;
+            self.fill_line()?;
         }
     }
 }
@@ -158,19 +196,18 @@ pub fn negotiate(
             s.send(b"a1 STARTTLS\r\n")?;
             let mut answer = None;
             for _ in 0..MAX_LINES {
-                let line = s.line()?;
-                if starts_with_ignore_case(&line, b"a1 ") {
-                    answer = Some(line);
-                    break;
-                }
-                if !line.starts_with(b"* ") {
-                    return Err("invalid reply");
+                match classify(protocol, &s.line()?) {
+                    Some(Answer::Untagged) => {}
+                    other => {
+                        answer = other;
+                        break;
+                    }
                 }
             }
             match answer {
-                Some(line) if starts_with_ignore_case(&line, b"a1 OK") => first,
-                Some(_) => return Err("STARTTLS refused"),
-                None => return Err("invalid reply"),
+                Some(Answer::Ok) => first,
+                Some(Answer::Refused) => return Err("STARTTLS refused"),
+                _ => return Err("invalid reply"),
             }
         }
         Protocol::Pop3 => {
@@ -179,14 +216,11 @@ pub fn negotiate(
                 return Err("unexpected greeting");
             }
             s.send(b"STLS\r\n")?;
-            let answer = s.line()?;
-            if answer.starts_with(b"-ERR") {
-                return Err("STARTTLS refused");
+            match classify(protocol, &s.line()?) {
+                Some(Answer::Ok) => first,
+                Some(Answer::Refused) => return Err("STARTTLS refused"),
+                _ => return Err("invalid reply"),
             }
-            if !answer.starts_with(b"+OK") {
-                return Err("invalid reply");
-            }
-            first
         }
     };
     // Anything sent before the handshake would be taken as protected

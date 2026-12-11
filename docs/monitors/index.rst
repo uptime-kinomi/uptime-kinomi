@@ -36,8 +36,8 @@ Which type do I need?
        kinomi is alive
      - ``push``
      - :doc:`push`
-   * - anything a program can test: free disk space, the clock, a mail
-       server with STARTTLS, your own script (Nagios plugins work)
+   * - anything a program can test: free disk space, the load, your own
+       script (Nagios plugins work)
      - ``command``
      - :doc:`command`
    * - a time server works, and the Pi's clock is right

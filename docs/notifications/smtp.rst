@@ -60,7 +60,9 @@ Encryption
    * - ``"none"``
      - 25
      - Only for a mail server on the same machine (``host =
-       "localhost"``), without ``username``. Anything else warns.
+       "localhost"`` or ``127.0.0.1``); another host warns. Never with
+       ``username``: a password is not sent unencrypted
+       (``check-config`` error). Addresses like ``root@localhost`` work.
 
 The server's certificate is checked like for websites. Set ``port`` only
 if your provider uses an unusual one.
@@ -102,7 +104,8 @@ Keys
      - The sender address. Many servers only accept your own address.
    * - ``to``
      - (required)
-     - 1 to 20 recipient addresses.
+     - 1 to 20 recipient addresses. If the server refuses some of them,
+       the others still get the message.
 
 Messages you may see
 --------------------
@@ -120,8 +123,18 @@ with one of these:
    * - ``SMTP 550 after RCPT TO``, ``SMTP 553 after MAIL FROM``
      - The server does not accept a recipient, or ``from`` (use your own
        address).
+   * - ``SMTP 550 after RCPT TO for 1 of 2 recipients (sent to the
+       others)``
+     - One address is refused (a typo?); the others got the message. It
+       is not sent again.
    * - ``SMTP: server offers no STARTTLS``
      - Wrong port or ``tls`` setting; or something in between removes
        the encryption.
-   * - ``timeout``, ``connection refused``, ``TLS ...``
-     - The server cannot be reached, or its certificate is not valid.
+   * - ``SMTP: server offers no AUTH PLAIN or LOGIN``
+     - The server wants another login method (e.g. only OAuth).
+   * - ``SMTP: invalid reply``
+     - The other side does not speak SMTP (wrong port?).
+   * - ``timeout``, ``connection refused``, ``connection closed``,
+       ``TLS ...``
+     - The server cannot be reached, closed the connection, or its
+       certificate is not valid.

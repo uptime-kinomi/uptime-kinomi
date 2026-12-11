@@ -1,6 +1,6 @@
-//! SNTP client (RFC 4330): how far the system clock is off, asked of the
-//! `[time] ntp_server` (SPEC.md §10.1). Used once after the start, before
-//! a gap is measured (§10.7).
+//! SNTP client (RFC 4330): how far the system clock is off. Used for the
+//! `[time] ntp_server` once after the start, before a gap is measured
+//! (SPEC.md §10.1, §10.7), and by `ntp` monitors (§4.11).
 //!
 //! The request carries a random nonce instead of the client's time in its
 //! transmit timestamp (RFC 9109's data minimization); a reply is only
@@ -146,7 +146,12 @@ pub fn exchange(server: &str, port: u16, timeout: Duration) -> Result<Answer, &'
             return Err("timeout");
         }
         socket.set_read_timeout(Some(left)).map_err(|_| "timeout")?;
-        let n = socket.recv(&mut buf).map_err(|_| "timeout")?;
+        // A closed port answers with ICMP "port unreachable", which a
+        // connected socket reports right away.
+        let n = socket.recv(&mut buf).map_err(|e| match e.kind() {
+            std::io::ErrorKind::ConnectionRefused => "connection refused",
+            _ => "timeout",
+        })?;
         let t4 = unix_ms(SystemTime::now());
         let reply = match parse_reply(&buf[..n], &nonce, t4 / 1000) {
             Ok(reply) => reply,
@@ -279,5 +284,13 @@ mod tests {
             Err("timeout")
         );
         assert!(start.elapsed() < Duration::from_secs(2));
+        // A closed port: the kernel says so at once.
+        let closed = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let port = closed.local_addr().unwrap().port();
+        drop(closed);
+        assert_eq!(
+            exchange("127.0.0.1", port, Duration::from_secs(2)).map(|a| a.offset_ms),
+            Err("connection refused")
+        );
     }
 }

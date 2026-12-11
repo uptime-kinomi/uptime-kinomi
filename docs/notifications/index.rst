@@ -2,7 +2,7 @@ Notifications
 =============
 
 A *notifier* is a channel kinomi sends messages to: an app on your phone,
-a chat, or any program that accepts a web request. Each notifier is one file
+a chat, e-mail, or any program that accepts a web request. Each notifier is one file
 in ``notifications/``; the file name is its ID. Monitors list the notifiers
 they use:
 
@@ -155,5 +155,6 @@ Common keys
    events = ["down", "up", "warn", "reminder", "gap"]
 
 Then the section of the type (``[ntfy]``, ``[gotify]``, ...), described on
-the pages above. Their URLs may be ``http://`` (e.g. a server in your LAN)
-or ``https://``, never with a user name and password in the URL.
+the pages above. URLs of web-based notifiers may be ``http://`` (e.g. a
+server in your LAN) or ``https://``, never with a user name and password
+in the URL.

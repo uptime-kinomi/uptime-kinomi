@@ -75,7 +75,7 @@ pub fn build(file: TelegramFile, ctx: &Context, p: &mut FileProblems) -> Option<
 }
 
 impl Target for Telegram {
-    fn send(&self, agent: &ureq::Agent, m: &Message) -> Result<(), String> {
+    fn send(&self, agent: &ureq::Agent, m: &Message) -> Result<(), super::Failure> {
         let url = format!("{}/bot{}/sendMessage", self.api, self.bot_token.expose());
         let text = m.text();
         let body = json(&[

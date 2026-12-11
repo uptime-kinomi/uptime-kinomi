@@ -14,8 +14,8 @@ trips, redirect scheme rules) and fail when one breaks.
 | `x509` | certificate from a TLS handshake (notAfter reader) | network |
 | `icmp` | echo reply from an ICMP datagram socket (ping monitor; first byte: IPv6 flag) | network |
 | `rdap` | RDAP answer of a registry (domain monitor) | network |
-| `ntp` | SNTP reply of the `[time] ntp_server` (first 16 bytes: nonce, clock) | network |
-| `smtp_reply` | replies of a mail server to the `smtp` notifier | network |
+| `ntp` | SNTP reply of the `[time] ntp_server` and of `ntp` monitors (first 16 bytes: nonce, clock) | network |
+| `mail_reply` | replies of a mail server: SMTP (`smtp` notifier, STARTTLS of `tcp`), IMAP and POP3 lines (STARTTLS) | network |
 | `release` | `SHA256SUMS` + minisign signature for `self-update` | network |
 | `auth` | `Authorization` header, htpasswd file | network, disk |
 | `config` | all configuration file types (first byte picks the type) | disk |

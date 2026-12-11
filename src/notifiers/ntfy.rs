@@ -56,7 +56,7 @@ pub fn build(file: NtfyFile, ctx: &Context, p: &mut FileProblems) -> Option<Ntfy
 }
 
 impl Target for Ntfy {
-    fn send(&self, agent: &ureq::Agent, m: &Message) -> Result<(), String> {
+    fn send(&self, agent: &ureq::Agent, m: &Message) -> Result<(), super::Failure> {
         // Default priorities: high for problems, normal otherwise.
         let priority = self.priority.unwrap_or(match m.kind {
             Kind::Down | Kind::Reminder | Kind::Gap => 4,

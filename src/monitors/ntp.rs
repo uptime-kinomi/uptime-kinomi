@@ -123,7 +123,8 @@ mod tests {
 
     #[test]
     fn checks_a_server() {
-        // A server that answers like a real one, 2 s ahead.
+        // A server that answers like a real one, 5 s ahead (whole seconds:
+        // the offset is between 4 and 5 s, clearly beyond offset_fail).
         let server = UdpSocket::bind("127.0.0.1:0").unwrap();
         let port = server.local_addr().unwrap().port();
         std::thread::spawn(move || {
@@ -132,7 +133,7 @@ mod tests {
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap();
-            let secs = (now.as_secs() + 2 + 2_208_988_800) as u32;
+            let secs = (now.as_secs() + 5 + 2_208_988_800) as u32;
             let mut reply = [0u8; 48];
             reply[0] = (4 << 3) | 4;
             reply[1] = 2;

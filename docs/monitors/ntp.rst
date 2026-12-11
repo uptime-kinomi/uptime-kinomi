@@ -77,3 +77,10 @@ Messages you may see
    * - ``timeout``
      - No answer: the server is down, or UDP port 123 is blocked on the
        way.
+   * - ``connection refused``
+     - The host is there, but no time server answers on port 123.
+   * - ``host not found``, ``network unreachable``
+     - The name does not resolve, or the Pi has no route to it.
+   * - ``invalid reply``
+     - The answer makes no sense (e.g. a round trip longer than the
+       time waited).

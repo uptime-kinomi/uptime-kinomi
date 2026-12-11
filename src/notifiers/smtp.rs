@@ -15,7 +15,7 @@ use std::time::{Duration, Instant, SystemTime};
 use rustls::ClientConnection;
 use serde::Deserialize;
 
-use super::{Context, Message, Target};
+use super::{Context, Failure, Message, Target};
 use crate::clock;
 use crate::config::FileProblems;
 use crate::config::secret::Secret;
@@ -80,7 +80,6 @@ fn is_address(address: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_graphic() && !b"<>()[]\\,;:\"@".contains(&b))
         && is_valid_host(domain)
-        && domain.contains('.')
 }
 
 pub fn build(file: SmtpFile, ctx: &Context, p: &mut FileProblems) -> Option<Smtp> {
@@ -171,7 +170,7 @@ pub fn helo_name() -> String {
 }
 
 impl Target for Smtp {
-    fn send(&self, _agent: &ureq::Agent, m: &Message) -> Result<(), String> {
+    fn send(&self, _agent: &ureq::Agent, m: &Message) -> Result<(), Failure> {
         let deadline = Instant::now() + TIMEOUT;
         let id = message_id(&self.from);
         let mail = mail(
@@ -181,7 +180,10 @@ impl Target for Smtp {
             clock::unix_seconds(SystemTime::now()),
             &id,
         );
-        self.deliver(&mail, deadline).map_err(|e| e.to_string())
+        self.deliver(&mail, deadline).map_err(|e| Failure {
+            retry: !matches!(e, Error::Partial { .. }),
+            msg: e.to_string(),
+        })
     }
 }
 
@@ -252,11 +254,19 @@ impl Smtp {
             250,
             Step::MailFrom,
         )?;
+        // A rejected address (a typo) must not keep the others from
+        // getting the message (RFC 5321 §3.3).
+        let mut rejected = None;
         for to in &self.to {
             s.write(format!("RCPT TO:<{to}>\r\n").as_bytes())?;
             let reply = s.reply()?;
             if reply != 250 && reply != 251 {
-                return Err(Error::Reply(reply, Step::RcptTo));
+                rejected.get_or_insert((reply, 0)).1 += 1;
+            }
+        }
+        if let Some((code, count)) = rejected {
+            if count == self.to.len() {
+                return Err(Error::Reply(code, Step::RcptTo));
             }
         }
         s.command(b"DATA\r\n", 354, Step::Data)?;
@@ -264,7 +274,14 @@ impl Smtp {
         s.command(b".\r\n", 250, Step::Data)?;
         // Delivered; the goodbye does not matter.
         let _ = s.write(b"QUIT\r\n");
-        Ok(())
+        match rejected {
+            Some((code, count)) => Err(Error::Partial {
+                code,
+                rejected: count,
+                total: self.to.len(),
+            }),
+            None => Ok(()),
+        }
     }
 }
 
@@ -302,6 +319,12 @@ enum Error {
     Invalid,
     NoStarttls,
     NoAuth,
+    /// Delivered, but `rejected` of `total` recipients were refused.
+    Partial {
+        code: u16,
+        rejected: usize,
+        total: usize,
+    },
 }
 
 impl std::fmt::Display for Error {
@@ -312,6 +335,14 @@ impl std::fmt::Display for Error {
             Error::Invalid => f.write_str("SMTP: invalid reply"),
             Error::NoStarttls => f.write_str("SMTP: server offers no STARTTLS"),
             Error::NoAuth => f.write_str("SMTP: server offers no AUTH PLAIN or LOGIN"),
+            Error::Partial {
+                code,
+                rejected,
+                total,
+            } => write!(
+                f,
+                "SMTP {code} after RCPT TO for {rejected} of {total} recipients (sent to the others)"
+            ),
         }
     }
 }
@@ -453,10 +484,15 @@ impl Session {
 
     /// The next reply; its code and lines.
     fn read_reply(&mut self) -> Result<(u16, Vec<Vec<u8>>), Error> {
+        // Parse again only when a line end arrived: a server sending one
+        // byte at a time must not cost a parse of the whole buffer each.
+        let mut complete = self.buf.contains(&b'\n');
         loop {
-            if let Some(reply) = take_reply(&self.buf).map_err(|_| Error::Invalid)? {
-                self.buf.drain(..reply.used);
-                return Ok((reply.code, reply.lines));
+            if complete || self.buf.len() > MAX_LINE {
+                if let Some(reply) = take_reply(&self.buf).map_err(|_| Error::Invalid)? {
+                    self.buf.drain(..reply.used);
+                    return Ok((reply.code, reply.lines));
+                }
             }
             let mut chunk = [0u8; 1024];
             let left = self.left()?;
@@ -473,6 +509,7 @@ impl Session {
             if n == 0 {
                 return Err(Error::Io("connection closed"));
             }
+            complete = chunk[..n].contains(&b'\n');
             self.buf.extend_from_slice(&chunk[..n]);
         }
     }
@@ -530,7 +567,8 @@ pub fn mail(m: &Message, from: &str, to: &[String], now: i64, id: &str) -> Strin
     let mut out = String::with_capacity(512 + encoded.len() * 2);
     out.push_str(&format!("Date: {date}\r\n"));
     out.push_str(&format!("From: uptime-kinomi <{from}>\r\n"));
-    out.push_str(&format!("To: {}\r\n", to.join(", ")));
+    // One address per line: 20 long ones would exceed 998 characters.
+    out.push_str(&format!("To: {}\r\n", to.join(",\r\n ")));
     out.push_str(&format!("Subject: {}\r\n", subject(&m.title())));
     out.push_str(&format!("Message-ID: {id}\r\n"));
     out.push_str("MIME-Version: 1.0\r\n");
@@ -552,11 +590,15 @@ fn subject(title: &str) -> String {
     if title.bytes().all(|b| (0x20..0x7f).contains(&b)) {
         return title;
     }
-    // 45 bytes of text are 60 characters of base64, plus 12 of the frame.
+    // Lines with encoded words are at most 76 characters (RFC 2047 §2):
+    // 45 bytes are 60 characters of base64, plus 12 of the frame and the
+    // space of a continuation line; the first line also has "Subject: ",
+    // so 39 bytes (52 + 12 + 9) there.
     let mut words = Vec::new();
     let mut part = String::new();
     for c in title.chars() {
-        if part.len() + c.len_utf8() > 45 {
+        let limit = if words.is_empty() { 39 } else { 45 };
+        if part.len() + c.len_utf8() > limit {
             words.push(std::mem::take(&mut part));
         }
         part.push(c);
@@ -676,7 +718,7 @@ mod tests {
             "<1@example.org>",
         );
         let (head, body) = text.split_once("\r\n\r\n").unwrap();
-        assert!(head.starts_with("Date: Fri, 04 Dec 2026 12:00:00 +0000\r\nFrom: uptime-kinomi <kinomi@example.org>\r\nTo: a@example.org, b@example.org\r\nSubject: =?UTF-8?B?"));
+        assert!(head.starts_with("Date: Fri, 04 Dec 2026 12:00:00 +0000\r\nFrom: uptime-kinomi <kinomi@example.org>\r\nTo: a@example.org,\r\n b@example.org\r\nSubject: =?UTF-8?B?"));
         assert!(head.contains("\r\nAuto-Submitted: auto-generated"));
         assert!(text.lines().all(|l| l.len() <= 78));
         let decoded = base64_decode(&body.replace("\r\n", "")).unwrap();
@@ -685,6 +727,31 @@ mod tests {
             "DOWN: Mein Blög (HTTP 503) at 2026-10-22 16:03 CEST\r\n"
         );
         assert_eq!(subject("Blog is DOWN"), "Blog is DOWN");
+        // A long non-ASCII name and 20 long addresses: no header line over
+        // 76 characters for the subject, none over 998 at all.
+        let mut long = message();
+        long.monitor_name = "Überwachung des Webshops für Kunden in Österreich".into();
+        let to: Vec<String> = (0..20)
+            .map(|i| format!("{}{i}@example.org", "x".repeat(60)))
+            .collect();
+        let text = mail(
+            &long,
+            "kinomi@example.org",
+            &to,
+            1_796_385_600,
+            "<1@example.org>",
+        );
+        let head = text.split_once("\r\n\r\n").unwrap().0;
+        assert!(head.lines().all(|l| l.len() <= 998));
+        let subject_lines: Vec<&str> = head
+            .split("\r\n")
+            .skip_while(|l| !l.starts_with("Subject:"))
+            .take_while(|l| l.starts_with("Subject:") || l.starts_with(' '))
+            .collect();
+        assert!(
+            subject_lines.len() > 1 && subject_lines.iter().all(|l| l.len() <= 76),
+            "{subject_lines:?}"
+        );
         // Long non-ASCII subjects: several words, each at most 75 characters.
         let long = subject(&"ö".repeat(60));
         assert!(long.split("\r\n ").all(|w| w.len() <= 75), "{long}");
@@ -772,7 +839,8 @@ mod tests {
             s.is_some() && problems.contains("unencrypted"),
             "{problems}"
         );
-        let local = "host = \"127.0.0.1\"\nport = 25\ntls = \"none\"\nfrom = \"k@example.org\"\nto = [\"a@example.org\"]\n";
+        // A local relay, delivering to local users.
+        let local = "host = \"127.0.0.1\"\nport = 25\ntls = \"none\"\nfrom = \"kinomi@localhost\"\nto = [\"root@localhost\"]\n";
         let (s, problems) = build_text(local);
         assert!(
             s.is_some() && !problems.contains("unencrypted"),
@@ -780,12 +848,13 @@ mod tests {
         );
     }
 
-    /// A scripted mail server: answers each command with the next reply,
+    /// A scripted mail server: answers `EHLO` with `ehlo.0` (with TLS:
+    /// `ehlo.1`), every other command with the next reply (then `500`),
     /// switches to TLS after `STARTTLS` (with `starttls`), and reports
     /// every line it received.
     fn server(
         greeting: &'static str,
-        ehlo: &'static str,
+        ehlo: (&'static str, &'static str),
         replies: Vec<&'static str>,
         starttls: bool,
     ) -> (u16, mpsc::Receiver<String>) {
@@ -845,15 +914,15 @@ mod tests {
                         send(
                             &mut plain,
                             &mut secure,
-                            replies.next().unwrap_or("250 ok\r\n"),
+                            replies.next().unwrap_or("500 unexpected\r\n"),
                         );
                     }
                     continue;
                 }
-                let reply = if line.starts_with("EHLO") {
-                    ehlo
-                } else {
-                    replies.next().unwrap_or("250 ok\r\n")
+                let reply = match (line.starts_with("EHLO"), secure.is_some()) {
+                    (true, false) => ehlo.0,
+                    (true, true) => ehlo.1,
+                    (false, _) => replies.next().unwrap_or("500 unexpected\r\n"),
                 };
                 send(&mut plain, &mut secure, reply);
                 if line.starts_with("DATA") && reply.starts_with("354") {
@@ -894,7 +963,12 @@ mod tests {
     fn delivers_with_starttls_and_auth_plain() {
         let (port, lines) = server(
             "220 mail ESMTP\r\n",
-            "250-mail\r\n250-STARTTLS\r\n250 AUTH PLAIN LOGIN\r\n",
+            // Only the extensions after STARTTLS count (before, someone in
+            // between may have changed them).
+            (
+                "250-mail\r\n250-STARTTLS\r\n250 AUTH LOGIN\r\n",
+                "250-mail\r\n250 AUTH PLAIN LOGIN\r\n",
+            ),
             vec![
                 "220 go ahead\r\n",
                 "235 ok\r\n",
@@ -930,7 +1004,7 @@ mod tests {
         // No STARTTLS offered: nothing is sent, in particular no password.
         let (port, lines) = server(
             "220 mail\r\n",
-            "250-mail\r\n250 AUTH PLAIN\r\n",
+            ("250-mail\r\n250 AUTH PLAIN\r\n", ""),
             vec![],
             false,
         );
@@ -941,18 +1015,43 @@ mod tests {
         let all: Vec<String> = lines.iter().collect();
         assert!(all.iter().all(|l| !l.starts_with("AUTH")), "{all:?}");
 
-        // Without TLS (a local relay), with AUTH LOGIN not needed.
+        // Without TLS (a local relay): every recipient refused.
         let (port, _) = server(
             "220 mail\r\n",
-            "250 mail\r\n",
-            vec!["250 ok\r\n", "550 no such user\r\n"],
+            ("250 mail\r\n", ""),
+            vec!["250 ok\r\n", "550 no such user\r\n", "550 no such user\r\n"],
             false,
         );
         let sent =
             smtp(port, TlsMode::None, false).send(&crate::notifiers::tests::agent(), &message());
         assert_eq!(sent, Err("SMTP 550 after RCPT TO".into()));
 
-        let (port, _) = server("554 go away\r\n", "250 mail\r\n", vec![], false);
+        // One refused: the other still gets it, and it is not sent again.
+        let (port, lines) = server(
+            "220 mail\r\n",
+            ("250 mail\r\n", ""),
+            vec![
+                "250 ok\r\n",
+                "550 no such user\r\n",
+                "250 ok\r\n",
+                "354 go\r\n",
+                "250 queued\r\n",
+            ],
+            false,
+        );
+        let sent =
+            smtp(port, TlsMode::None, false).send(&crate::notifiers::tests::agent(), &message());
+        assert_eq!(
+            sent,
+            Err(Failure {
+                msg: "SMTP 550 after RCPT TO for 1 of 2 recipients (sent to the others)".into(),
+                retry: false
+            })
+        );
+        let all: Vec<String> = lines.iter().collect();
+        assert!(all.contains(&".\r\n".to_string()), "delivered: {all:?}");
+
+        let (port, _) = server("554 go away\r\n", ("250 mail\r\n", ""), vec![], false);
         let sent =
             smtp(port, TlsMode::None, false).send(&crate::notifiers::tests::agent(), &message());
         assert_eq!(sent, Err("SMTP 554 after greeting".into()));
@@ -963,7 +1062,10 @@ mod tests {
         // AUTH LOGIN when PLAIN is not offered.
         let (port, lines) = server(
             "220 mail\r\n",
-            "250-mail\r\n250-STARTTLS\r\n250 AUTH LOGIN\r\n",
+            (
+                "250-mail\r\n250-STARTTLS\r\n250 AUTH LOGIN\r\n",
+                "250-mail\r\n250 AUTH LOGIN\r\n",
+            ),
             vec![
                 "220 go\r\n",
                 "334 VXNlcm5hbWU6\r\n",
@@ -985,6 +1087,29 @@ mod tests {
         let sent = smtp(port, TlsMode::Implicit, false)
             .send(&crate::notifiers::tests::agent(), &message());
         assert_eq!(sent, Err("SMTP: invalid reply".into()));
+
+        // Plain text after the "go ahead" would be taken as protected.
+        let (port, _) = server(
+            "220 mail\r\n",
+            ("250-mail\r\n250 STARTTLS\r\n", ""),
+            vec!["220 go ahead\r\n250 injected\r\n"],
+            true,
+        );
+        let sent =
+            smtp(port, TlsMode::Starttls, true).send(&crate::notifiers::tests::agent(), &message());
+        assert_eq!(sent, Err("SMTP: invalid reply".into()));
+
+        // The certificate is verified (the test server's is self-signed).
+        let (port, _) = server(
+            "220 mail\r\n",
+            ("250-mail\r\n250 STARTTLS\r\n", ""),
+            vec!["220 go ahead\r\n"],
+            true,
+        );
+        let mut verifying = smtp(port, TlsMode::Starttls, false);
+        verifying.tls_verify = true;
+        let sent = verifying.send(&crate::notifiers::tests::agent(), &message());
+        assert_eq!(sent, Err("TLS certificate from unknown issuer".into()));
 
         // Nobody listening.
         let closed = TcpListener::bind("127.0.0.1:0")

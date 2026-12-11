@@ -13,7 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `AUTH PLAIN` or `AUTH LOGIN`, to 1-20 recipients. kinomi's own small
   SMTP client on the existing rustls setup: no new dependency, no
   external program. TLS is never skipped and a password is never sent
-  unencrypted. Server replies are fuzzed (`smtp_reply` target).
+  unencrypted. A refused address does not keep the other recipients
+  from getting the message. Server replies are fuzzed (`mail_reply`
+  target).
 - `tcp` monitors: `starttls = "smtp"`, `"imap"` or `"pop3"` for servers
   that greet in plain text and switch to TLS (ports 587/25, 143, 110):
   the certificate checks of `tls = true`, without logging in. A server
@@ -25,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - Upgrade test: also reads the data written by 1.4.0.
 - serde 1.0.230 (1.0.229 was yanked).
+- The clock check of `[time] ntp_server` reports a server that is not
+  synchronized, refuses (kiss-o'-death) or whose port is closed at once
+  (`event=CLOCK_CHECK ok=false msg=...`), instead of waiting for the
+  timeout.
 
 ## [1.4.0] - 2026-12-04
 

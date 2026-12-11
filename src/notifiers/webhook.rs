@@ -82,7 +82,7 @@ fn body(format: Format, m: &Message) -> String {
 }
 
 impl Target for Webhook {
-    fn send(&self, agent: &ureq::Agent, message: &Message) -> Result<(), String> {
+    fn send(&self, agent: &ureq::Agent, message: &Message) -> Result<(), super::Failure> {
         post_json(agent, &self.url, &[], &body(self.format, message))
     }
 }

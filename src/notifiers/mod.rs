@@ -127,7 +127,28 @@ impl Message {
 /// One notifier type.
 pub trait Target: Send + Sync {
     /// Send one message. Errors are coarse classes, never remote content.
-    fn send(&self, agent: &ureq::Agent, message: &Message) -> Result<(), String>;
+    fn send(&self, agent: &ureq::Agent, message: &Message) -> Result<(), Failure>;
+}
+
+/// Why a message was not (completely) sent.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub msg: String,
+    /// Another attempt may help. Not after a partial delivery: the
+    /// recipients who got it would get it again.
+    pub retry: bool,
+}
+
+impl From<String> for Failure {
+    fn from(msg: String) -> Self {
+        Failure { msg, retry: true }
+    }
+}
+
+impl From<&str> for Failure {
+    fn from(msg: &str) -> Self {
+        Failure::from(msg.to_string())
+    }
 }
 
 pub struct Notifier {
@@ -355,7 +376,7 @@ pub fn post_json(
     url: &str,
     headers: &[(&str, &str)],
     body: &str,
-) -> Result<(), String> {
+) -> Result<(), Failure> {
     let mut request = agent.post(url).header("Content-Type", "application/json");
     for (name, value) in headers {
         request = request.header(*name, *value);
@@ -363,11 +384,11 @@ pub fn post_json(
     match request.send(body) {
         // Redirects are not followed, so a 3xx means nothing was delivered.
         Ok(response) if !response.status().is_success() => {
-            Err(format!("HTTP {}", response.status().as_u16()))
+            Err(format!("HTTP {}", response.status().as_u16()).into())
         }
         Ok(_) => Ok(()),
-        Err(ureq::Error::StatusCode(code)) => Err(format!("HTTP {code}")),
-        Err(e) => Err(crate::monitors::http::error_message(&e)),
+        Err(ureq::Error::StatusCode(code)) => Err(format!("HTTP {code}").into()),
+        Err(e) => Err(crate::monitors::http::error_message(&e).into()),
     }
 }
 
@@ -398,7 +419,7 @@ pub fn spawn(notifiers: Arc<Vec<Notifier>>, jobs: Receiver<Job>, events: Sender<
                 let notifier = &notifiers[job.notifier];
                 let mut result = notifier.target.send(&agent, &job.message);
                 for delay in RETRY_DELAYS {
-                    if result.is_ok() {
+                    if result.as_ref().is_ok() || result.as_ref().is_err_and(|f| !f.retry) {
                         break;
                     }
                     thread::sleep(delay);
@@ -408,7 +429,7 @@ pub fn spawn(notifiers: Arc<Vec<Notifier>>, jobs: Receiver<Job>, events: Sender<
                     monitor_id: job.message.monitor_id.clone(),
                     notifier: notifier.id.clone(),
                     kind: job.message.kind,
-                    error: result.err(),
+                    error: result.err().map(|f| f.msg),
                     time: SystemTime::now(),
                 };
                 if events.send(event).is_err() {

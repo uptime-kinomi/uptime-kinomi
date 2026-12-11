@@ -47,7 +47,7 @@ pub fn build(file: GotifyFile, ctx: &Context, p: &mut FileProblems) -> Option<Go
 }
 
 impl Target for Gotify {
-    fn send(&self, agent: &ureq::Agent, m: &Message) -> Result<(), String> {
+    fn send(&self, agent: &ureq::Agent, m: &Message) -> Result<(), super::Failure> {
         let priority = self.priority.unwrap_or(match m.kind {
             Kind::Down | Kind::Reminder | Kind::Gap => 8,
             Kind::Up | Kind::Warn => 5,
