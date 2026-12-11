@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-11
+
+E-mail notifications through your mail server, STARTTLS for `tcp`
+monitors (mail servers on ports 587, 143, 110) and a new `ntp` monitor
+for time servers and the Pi's own clock. No new dependency. Existing
+configurations work unchanged.
+
 ### Added
 
 - `smtp` notifier: e-mail through a mail server (submission with
@@ -671,7 +678,8 @@ signing and self-update chain.
   (needs only curl and minisign) verifies, signs and publishes it on the
   maintainer's machine.
 
-[Unreleased]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.1.0...v1.2.0

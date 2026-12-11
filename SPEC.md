@@ -1,6 +1,6 @@
 # uptime-kinomi — Specification
 
-Status: **stable** (1.4), compatibility rules in §16, tested on a Raspberry Pi 1
+Status: **stable** (1.5), compatibility rules in §16, tested on a Raspberry Pi 1
 License: MIT
 
 uptime-kinomi is a self-hosted uptime monitor in the spirit of
@@ -1112,7 +1112,7 @@ All timestamps stored are **UTC, RFC 3339, second precision**.
 - One line per event in [logfmt](https://brandur.org/logfmt) format, timestamp first:
 
 ```
-2026-10-22T14:00:00Z event=START version=1.4.0 monitors=42
+2026-10-22T14:00:00Z event=START version=1.5.0 monitors=42
 2026-10-22T14:00:00Z event=DISABLED monitor=old-nas
 2026-10-22T14:03:11Z monitor=blog result=UP latency_ms=123 cert_expires=2026-12-01 msg="HTTP 200"
 2026-10-22T14:04:11Z monitor=shop result=FAIL latency_ms=10000 msg=timeout
@@ -1126,7 +1126,7 @@ All timestamps stored are **UTC, RFC 3339, second precision**.
 2026-10-22T18:26:13Z event=PAUSED duration_s=11756
 2026-10-22T18:26:13Z monitor=nas result=SKIPPED count=196 msg=paused
 2026-10-22T22:00:00Z event=STOP
-2026-10-23T05:40:12Z event=START version=1.4.0 monitors=42
+2026-10-23T05:40:12Z event=START version=1.5.0 monitors=42
 2026-10-23T05:40:13Z event=CLOCK_CHECK server=pool.ntp.org ok=true offset_ms=24
 2026-10-23T05:40:13Z event=GAP from=2026-10-22T22:00:00Z until=2026-10-23T05:40:12Z duration_s=27612 msg=stopped
 2026-10-23T05:40:14Z event=NOTIFY notifier=phone kind=gap ok=true
@@ -1346,7 +1346,7 @@ page.
 ```json
 {
   "schema": 1,
-  "kinomi_version": "1.4.0",
+  "kinomi_version": "1.5.0",
   "page": "home",
   "title": "Our services",
   "generated": "2026-10-23T08:15:00Z",
@@ -1949,7 +1949,7 @@ enable the timer by default (`--no-auto-update`, `kinomi_auto_update: false`).
 | ✅ **v1.2** | `ping` (§4.7), `command` (§4.8), TLS for `tcp` (§4.4) |
 | ✅ **v1.3** | `domain` (§4.9), `tag` (§4.10) |
 | ✅ **v1.4** | favicon with the page's state (§8.2), gap detection with an NTP clock check (§10.7, §10.1) |
-| **v1.5** | `smtp` notifier (e-mail, §5.3), STARTTLS for `tcp` (§4.4), `ntp` (§4.11) |
+| ✅ **v1.5** | `smtp` notifier (e-mail, §5.3), STARTTLS for `tcp` (§4.4), `ntp` (§4.11) |
 | later | §4.12, `.deb` packages, uptime-kuma config importer |
 
 ---
