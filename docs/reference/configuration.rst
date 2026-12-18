@@ -110,11 +110,12 @@ Other files
      - Keys explained in
    * - ``monitors/``
      - :ref:`common-keys`, :doc:`/monitors/http`, :doc:`/monitors/tcp`, :doc:`/monitors/udp`,
-       :doc:`/monitors/ping`, :doc:`/monitors/dns`, :doc:`/monitors/ntp`, :doc:`/monitors/push`,
+       :doc:`/monitors/mqtt`, :doc:`/monitors/system`, :doc:`/monitors/ping`, :doc:`/monitors/dns`, :doc:`/monitors/ntp`, :doc:`/monitors/push`,
        :doc:`/monitors/command`, :doc:`/monitors/domain`, :doc:`/monitors/tag`
    * - ``notifications/``
      - :doc:`/notifications/index`, :doc:`/notifications/ntfy`,
-       :doc:`/notifications/gotify`, :doc:`/notifications/telegram`, :doc:`/notifications/smtp`,
+       :doc:`/notifications/gotify`, :doc:`/notifications/telegram`, :doc:`/notifications/signal`,
+       :doc:`/notifications/matrix`, :doc:`/notifications/smtp`,
        :doc:`/notifications/webhook`, :doc:`/notifications/command`
    * - ``pages/``
      - :doc:`/guides/status-pages`

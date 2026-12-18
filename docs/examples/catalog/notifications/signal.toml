@@ -1,0 +1,11 @@
+# Signal messages through a signal-cli REST server on the same Pi
+# (github.com/bbernhard/signal-cli-rest-api), which holds the registered
+# sender number.
+config_version = 1
+type = "signal"
+events = ["down", "up", "gap"]
+
+[signal]
+url = "http://127.0.0.1:8080"
+number = "+491701234567"
+recipients = ["+491709876543", "group.dGVzdC1ncm91cC1pZC1rYWlub21p"]

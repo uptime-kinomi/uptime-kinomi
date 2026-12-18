@@ -10,10 +10,12 @@ pub mod dns;
 pub mod domain;
 pub mod http;
 pub mod json;
+pub mod mqtt;
 pub mod ntp;
 pub mod ping;
 pub mod push;
 pub mod starttls;
+pub mod system;
 pub mod tag;
 pub mod tcp;
 pub mod tls;
@@ -151,6 +153,8 @@ pub enum Kind {
     Tag,
     Ntp,
     Udp,
+    Mqtt,
+    System,
 }
 
 impl Kind {
@@ -166,6 +170,8 @@ impl Kind {
             Kind::Tag => "tag",
             Kind::Ntp => "ntp",
             Kind::Udp => "udp",
+            Kind::Mqtt => "mqtt",
+            Kind::System => "system",
         }
     }
 }
@@ -196,6 +202,8 @@ struct MonitorFile {
     tag: Option<tag::TagFile>,
     ntp: Option<ntp::NtpFile>,
     udp: Option<udp::UdpFile>,
+    mqtt: Option<mqtt::MqttFile>,
+    system: Option<system::SystemFile>,
 }
 
 /// Context for building a monitor from its file.
@@ -304,6 +312,8 @@ pub fn parse(id: &str, text: &str, ctx: &Context, p: &mut FileProblems) -> Optio
         (Kind::Tag, raw.tag.is_some()),
         (Kind::Ntp, raw.ntp.is_some()),
         (Kind::Udp, raw.udp.is_some()),
+        (Kind::Mqtt, raw.mqtt.is_some()),
+        (Kind::System, raw.system.is_some()),
     ];
     for (kind, present) in tables {
         if present && kind != raw.kind {
@@ -343,6 +353,8 @@ pub fn parse(id: &str, text: &str, ctx: &Context, p: &mut FileProblems) -> Optio
                     domain: raw.domain,
                     ntp: raw.ntp,
                     udp: raw.udp,
+                    mqtt: raw.mqtt,
+                    system: raw.system,
                 },
                 timeout,
                 ctx,
@@ -383,6 +395,8 @@ struct Tables {
     domain: Option<domain::DomainFile>,
     ntp: Option<ntp::NtpFile>,
     udp: Option<udp::UdpFile>,
+    mqtt: Option<mqtt::MqttFile>,
+    system: Option<system::SystemFile>,
 }
 
 fn build_check(
@@ -432,6 +446,16 @@ fn build_check(
         },
         Kind::Udp => match tables.udp {
             Some(file) => udp::build(file, timeout.0, p).map(|c| Box::new(c) as Box<dyn Check>),
+            None => missing(p),
+        },
+        Kind::Mqtt => match tables.mqtt {
+            Some(file) => {
+                mqtt::build(file, timeout.0, ctx, p).map(|c| Box::new(c) as Box<dyn Check>)
+            }
+            None => missing(p),
+        },
+        Kind::System => match tables.system {
+            Some(file) => system::build(file, timeout.0, p).map(|c| Box::new(c) as Box<dyn Check>),
             None => missing(p),
         },
         // Handled by the caller.

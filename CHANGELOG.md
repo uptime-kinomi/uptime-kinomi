@@ -16,7 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   message in `KINOMI_*` environment variables, under the same rules as
   `command` monitors (`[commands] allow`, no shell, cleared environment,
   process group killed at `timeout`). For channels kinomi does not speak
-  itself, such as Signal through `signal-cli`.
+  itself. The documentation shows a Pushover script.
+- `mqtt` monitors: log in to an MQTT broker (MQTT 3.1.1, optionally with
+  TLS and a password), and optionally wait for a message on a topic,
+  e.g. a device's retained `online` state (`topic`, `expect`). kinomi's
+  own small client, no new dependency; packets are fuzzed (`mqtt`
+  target).
+- `system` monitors: free disk space, available memory, temperature or
+  load of the machine kinomi runs on, read from the kernel without an
+  external program.
+- `matrix` notifier: messages to a Matrix room with an access token.
+- `signal` notifier: Signal messages through a signal-cli REST server.
 
 ### Changed
 

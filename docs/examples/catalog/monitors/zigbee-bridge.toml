@@ -1,0 +1,14 @@
+# Is Zigbee2MQTT connected to its broker? It keeps a retained message
+# "online" on its state topic, which the broker sends to every new
+# subscriber at once.
+config_version = 1
+type = "mqtt"
+name = "Zigbee bridge"
+tags = ["home"]
+
+[mqtt]
+host = "192.168.1.5"
+username = "kinomi"
+password_file = "secrets/mqtt.password"
+topic = "zigbee2mqtt/bridge/state"
+expect = "online"

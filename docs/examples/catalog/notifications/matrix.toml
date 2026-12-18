@@ -1,0 +1,9 @@
+# Messages to a Matrix room, sent by an account of its own for kinomi
+# (invite it to the room). The access token is in its own file.
+config_version = 1
+type = "matrix"
+
+[matrix]
+homeserver = "https://matrix.example.org"
+room_id = "!AbCdEfGhIjKlMnOp:example.org"
+access_token_file = "secrets/matrix.token"

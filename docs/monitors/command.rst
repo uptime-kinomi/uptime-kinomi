@@ -97,6 +97,9 @@ The same list and rules apply to :doc:`/notifications/command`.
 Disk space, load and more: the monitoring plugins
 -------------------------------------------------
 
+For the Pi kinomi runs on, disk space, memory, temperature and load need
+no plugin: see :doc:`system`. The plugins cover everything else.
+
 The ``monitoring-plugins`` package contains ready-made checks. An
 administrator installs it once:
 

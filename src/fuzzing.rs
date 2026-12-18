@@ -229,6 +229,21 @@ pub fn ntp(data: &[u8]) {
 /// What a mail server sends: SMTP replies (`smtp` notifier, STARTTLS of
 /// `tcp` monitors) one after the other as the client takes them from its
 /// buffer, and the same bytes as IMAP and POP3 lines (STARTTLS).
+/// MQTT packets from a broker (`mqtt` monitor), and the payload of each
+/// as a `PUBLISH`.
+pub fn mqtt(data: &[u8]) {
+    use crate::monitors::mqtt::{MAX_PACKET, publish_payload, take_packet};
+    let mut rest = data;
+    while let Ok(Some((packet, used))) = take_packet(rest) {
+        assert!(used >= 2 && used <= rest.len());
+        assert!(packet.body.len() <= MAX_PACKET);
+        if let Some(payload) = publish_payload(packet.flags, &packet.body) {
+            assert!(payload.len() + 2 <= packet.body.len());
+        }
+        rest = &rest[used..];
+    }
+}
+
 pub fn mail_reply(data: &[u8]) {
     use crate::monitors::starttls::{Protocol, classify, take_line};
     use crate::notifiers::smtp::{extensions, take_reply};
@@ -508,6 +523,7 @@ pub const TARGETS: &[(&str, Target)] = &[
     ("rdap", rdap),
     ("ntp", ntp),
     ("mail_reply", mail_reply),
+    ("mqtt", mqtt),
     ("release", release),
     ("auth", auth),
     ("config", config),

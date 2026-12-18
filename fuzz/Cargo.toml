@@ -72,6 +72,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "mqtt"
+path = "fuzz_targets/mqtt.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "release"
 path = "fuzz_targets/release.rs"
 test = false

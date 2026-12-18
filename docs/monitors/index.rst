@@ -25,6 +25,10 @@ Which type do I need?
        certificate
      - ``tcp``
      - :doc:`tcp`
+   * - an MQTT broker works, or a device reports on a topic (Zigbee2MQTT,
+       Tasmota, Shelly)
+     - ``mqtt``
+     - :doc:`mqtt`
    * - a device or service answers on a UDP port: SNMP of a printer or
        switch, a STUN/TURN server, a game server
      - ``udp``
@@ -40,8 +44,11 @@ Which type do I need?
        kinomi is alive
      - ``push``
      - :doc:`push`
-   * - anything a program can test: free disk space, the load, your own
-       script (Nagios plugins work)
+   * - the Pi itself: free space on the SD card, memory, temperature, load
+     - ``system``
+     - :doc:`system`
+   * - anything a program can test: your own script (Nagios plugins
+       work)
      - ``command``
      - :doc:`command`
    * - a time server works, and the Pi's clock is right
@@ -55,8 +62,9 @@ Which type do I need?
      - ``tag``
      - :doc:`tag`
 
-``http``, ``tcp``, ``udp``, ``ping``, ``dns``, ``ntp`` and ``domain`` are *active*: kinomi
-performs the check. ``command`` runs a program on the Pi. ``push`` is
+``http``, ``tcp``, ``udp``, ``mqtt``, ``ping``, ``dns``, ``ntp`` and ``domain`` are
+*active*: kinomi performs the check. ``system`` looks at the Pi itself,
+``command`` runs a program on it. ``push`` is
 *passive*: something else calls kinomi, and kinomi notices when the call
 does not come. ``tag`` sums up other monitors.
 
@@ -66,10 +74,12 @@ does not come. ``tag`` sums up other monitors.
    http
    tcp
    udp
+   mqtt
    ping
    dns
    ntp
    push
+   system
    command
    domain
    tag
@@ -85,7 +95,7 @@ These keys work in every monitor file, before the type's own section
 .. code-block:: toml
 
    config_version = 1
-   type = "http"                  # http | tcp | udp | ping | dns | ntp | push | command | domain | tag
+   type = "http"                  # http | tcp | udp | mqtt | ping | dns | ntp | push | system | command | domain | tag
    name = "My blog"               # shown on pages and in notifications, 1-100 characters
    description = "..."            # optional, shown on private pages only
    interval = "60s"               # how often to check; at least 10s (domain: 1h)

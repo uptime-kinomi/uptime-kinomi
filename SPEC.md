@@ -210,7 +210,7 @@ notifications = ["phone"]            # built-in default [] (none)
 
 ```toml
 config_version = 1
-type = "http"                 # http | tcp | dns | push | ping | command | domain | tag | ntp | udp
+type = "http"                 # http | tcp | dns | push | ping | command | domain | tag | ntp | udp | mqtt | system
 name = "My blog"              # display name, 1-100 characters (HTML-escaped on output)
 description = "..."           # optional, max 1000 characters, shown on private pages only
 interval = "60s"              # min "10s"; domain monitors: default "12h", min "1h" (§4.9)
@@ -945,10 +945,78 @@ expect_hex = "2b 06 01 02 01 01 03 00 43"
 
 - Compatibility: a new monitor type, a 1.x minor release (§16).
 
-### 4.13 Planned for later versions
+### 4.13 `mqtt` — MQTT broker (since 1.6)
 
-- `mqtt`, a local `system` monitor (free disk space, temperature)
-  without an external program.
+```toml
+type = "mqtt"
+[mqtt]
+host = "192.168.1.5"      # IP or host name
+port = 1883               # default 1883, with tls = true 8883
+tls = false               # default; true: TLS from the first byte, certificate checks as for tcp (§4.4)
+# tls_verify, tls_expiry_warn, tls_expiry_fail: as for tcp, only with tls = true
+username = "kinomi"       # optional, together with password or password_file
+password_file = "secrets/mqtt.password"
+topic = "zigbee2mqtt/bridge/state"   # optional: wait for a message on this topic (wildcards allowed)
+expect = "online"         # optional, needs topic: the message must contain these bytes (1-256)
+```
+
+- kinomi's own small MQTT 3.1.1 client (no new dependency; brokers for
+  MQTT 5 accept 3.1.1): `CONNECT` with a clean session, a random client
+  ID (`kinomi-` and 8 hex digits) and the optional login, then
+  `CONNACK`; with `topic`, `SUBSCRIBE` with QoS 0 and the messages
+  until one fits; then `DISCONNECT`. All within `timeout`; TLS is the
+  hand-driven rustls of §4.4.
+- With `topic`, the check waits for a message: a **retained** message
+  (a device's last state, e.g. `online`) arrives at once; otherwise the
+  next one published within `timeout`. Without `expect` the first
+  message counts, with `expect` the first that contains the bytes.
+- **Messages are never parsed, stored or shown** (§11): only searched
+  for `expect`. Packets are read up to 64 KiB (fuzz target `mqtt`); a
+  larger one fails the check.
+- A password without TLS to a host other than `localhost` or a loopback
+  address warns (`check-config`): common in a home LAN, but readable on
+  the way.
+
+| Result | `msg` |
+|---|---|
+| UP | `connected`, `TLS ok, connected` (with certificate expiry rating as for `tcp`), `message received` (with `topic`), `message ok` (with `expect`) |
+| FAIL | `MQTT: bad user name or password`, `MQTT: not authorized`, `MQTT: server unavailable`, `MQTT: client ID refused`, `MQTT: protocol version refused`, `MQTT: subscription refused`, `no message` (nothing on `topic` within `timeout`), `unexpected message` (messages, but none with `expect`), `message too large (over 64 KiB)`, `invalid reply` (not MQTT), `connection refused`, `connection closed`, `timeout`, the TLS classes of §4.4 |
+
+- Compatibility: a new monitor type, a 1.x minor release (§16).
+
+### 4.14 `system` — this machine (since 1.6)
+
+```toml
+type = "system"
+[system]
+check = "disk"            # disk | memory | temperature | load
+path = "/"                # disk only: any path on the file system (default "/")
+zone = 0                  # temperature only: /sys/class/thermal/thermal_zone{zone} (default 0)
+warn = "20%"              # see below; "0%" or 0: off
+fail = "10%"
+```
+
+The state of the machine kinomi runs on, read from the kernel without an
+external program: one value per monitor, so each has its own line,
+history and notifications.
+
+| `check` | Reads | `warn`, `fail` (defaults) | `msg` |
+|---|---|---|---|
+| `disk` | `statvfs(path)`: space available to kinomi's user | free below `"N%"` or `"N MB"`, `"N GB"`, `"N TB"` (`"20%"`, `"10%"`) | `/: 23% free (4.1 GB of 15.9 GB)` |
+| `memory` | `MemAvailable` and `MemTotal` of `/proc/meminfo` | as for `disk` (`"10%"`, `"5%"`) | `38% available (380 MB of 1.0 GB)` |
+| `temperature` | `/sys/class/thermal/thermal_zone{zone}/temp` | °C above, a number (`70`, `80`) | `52.6 °C` |
+| `load` | the 5-minute load average of `/proc/loadavg`, per CPU | per CPU above, a number (`2.0`, off) | `load 0.42 (4 CPUs)` |
+
+- Beyond `fail`: FAIL; beyond `warn`: WARN; else UP, all with the
+  message above. Sizes are in decimal units (1 GB = 10⁹ bytes).
+- `path`, `zone` only with their `check`; `path` must be absolute.
+  `check-config` warns if the temperature sensor does not exist on the
+  machine it runs on.
+- `statvfs` can hang on a dead network file system: it runs in a thread
+  and the check fails with `timeout` after `timeout`.
+- Errors: `path not found`, `permission denied`, `no temperature
+  sensor`, `cannot read`, `timeout`.
+- Compatibility: a new monitor type, a 1.x minor release (§16).
 
 ## 5. Notifications
 
@@ -1119,8 +1187,8 @@ args = ["+491701234567"]         # optional, fixed (no placeholders)
 timeout = "15s"                  # default 15 s, 1 s to 60 s
 ```
 
-- For any channel kinomi does not speak itself (Signal through
-  `signal-cli`, an SMS modem, a buzzer on a GPIO pin): kinomi runs the
+- For any channel kinomi does not speak itself (Pushover,
+  an SMS modem, a buzzer on a GPIO pin): kinomi runs the
   program once per message.
 - **Allowed and run like a `command` monitor** (§4.8): only programs in
   `[commands] allow` of `kinomi.toml`, from paths no other user can
@@ -1153,7 +1221,48 @@ timeout = "15s"                  # default 15 s, 1 s to 60 s
   delays the other notifiers: at most 60 s per attempt.
 - Compatibility: a new notifier type, a 1.x minor release (§16).
 
-Planned later: `matrix`, `pushover`, `signal` (via signal-cli REST).
+```toml
+# notifications/matrix.toml: a Matrix room (since 1.6)
+config_version = 1
+type = "matrix"
+[matrix]
+homeserver = "https://matrix.example.org"
+room_id = "!AbCdEfGhIjKlMnOp:example.org"   # the room ID, not its #address
+access_token_file = "secrets/matrix.token"  # or access_token = "..."
+```
+
+- `PUT {homeserver}/_matrix/client/v3/rooms/{room_id}/send/m.room.message/{txn}`
+  with `Authorization: Bearer {token}` and `{"msgtype":"m.text","body"}`
+  (the text of §5.1); `m.text`, not `m.notice`, so that clients notify.
+- The transaction ID is made from the message (`kinomi.{time}.{event}.{monitor}`):
+  a retry after a lost answer is not shown twice.
+- The account needs to be in the room (invite it, then accept). In an
+  encrypted room the messages arrive unencrypted (clients mark them).
+- Errors: the HTTP classes of webhooks (`HTTP 401`: token wrong or
+  revoked, `HTTP 403`: not in the room).
+
+```toml
+# notifications/signal.toml: Signal through signal-cli REST (since 1.6)
+config_version = 1
+type = "signal"
+[signal]
+url = "http://127.0.0.1:8080"               # a signal-cli-rest-api server
+number = "+491701234567"                    # the sender, registered there
+recipients = ["+491709876543", "group.dGVzdA=="]   # 1-20: numbers, groups, UUIDs
+```
+
+- kinomi does not speak the Signal protocol: the REST server
+  (`bbernhard/signal-cli-rest-api`) holds the registered account.
+  `POST {url}/v2/send` with `{"message","number","recipients"}`.
+- `number` is `+` and 7-15 digits; a recipient is such a number,
+  `group.` and the group ID as the server lists it, or an account's
+  UUID.
+- The REST server has no login: it should only listen on the same
+  machine or a trusted network.
+
+Services that kinomi does not speak itself (e.g. Pushover) work with a
+`command` notifier and a short script; the documentation shows one for
+Pushover.
 
 ---
 
@@ -1844,7 +1953,7 @@ notifications = ["phone"]    # default: [defaults] notifications
    of network data is fuzzed in CI (`fuzz/`): HTTP requests and routing,
    Basic Auth, push, redirect targets, DNS responses, certificates, release
    metadata, JSON responses (compared with `serde_json`), ICMP echo replies,
-   RDAP answers, SNTP replies (also of `ntp` monitors), SMTP replies (also
+   RDAP answers, SNTP replies (also of `ntp` monitors), MQTT packets, SMTP replies (also
    for STARTTLS of `tcp` monitors). So are the parsers of configuration, log and state files. HTTP
    responses are parsed by ureq.
 3. Nothing fetched from monitored targets is stored, displayed or forwarded,
@@ -2036,8 +2145,8 @@ enable the timer by default (`--no-auto-update`, `kinomi_auto_update: false`).
 | ✅ **v1.3** | `domain` (§4.9), `tag` (§4.10) |
 | ✅ **v1.4** | favicon with the page's state (§8.2), gap detection with an NTP clock check (§10.7, §10.1) |
 | ✅ **v1.5** | `smtp` notifier (e-mail, §5.3), STARTTLS for `tcp` (§4.4), `ntp` (§4.11) |
-| **v1.6** | `udp` (§4.12), `command` notifier (§5.3) |
-| later | §4.13, notifiers `matrix`, `pushover`, `signal`, `.deb` packages, uptime-kuma config importer |
+| **v1.6** | `udp` (§4.12), `mqtt` (§4.13), `system` (§4.14), notifiers `command`, `matrix`, `signal` (§5.3) |
+| later | `.deb` packages, uptime-kuma config importer |
 
 ---
 

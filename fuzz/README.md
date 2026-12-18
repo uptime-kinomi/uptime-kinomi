@@ -16,6 +16,7 @@ trips, redirect scheme rules) and fail when one breaks.
 | `rdap` | RDAP answer of a registry (domain monitor) | network |
 | `ntp` | SNTP reply of the `[time] ntp_server` and of `ntp` monitors (first 16 bytes: nonce, clock) | network |
 | `mail_reply` | replies of a mail server: SMTP (`smtp` notifier, STARTTLS of `tcp`), IMAP and POP3 lines (STARTTLS) | network |
+| `mqtt` | packets of an MQTT broker (`mqtt` monitor) | network |
 | `release` | `SHA256SUMS` + minisign signature for `self-update` | network |
 | `auth` | `Authorization` header, htpasswd file | network, disk |
 | `config` | all configuration file types (first byte picks the type) | disk |

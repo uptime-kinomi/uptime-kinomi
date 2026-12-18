@@ -2,19 +2,20 @@ Your own program (command)
 ==========================
 
 A ``command`` notifier runs a program on the Pi for every message: a
-script that sends a Signal message with ``signal-cli``, an SMS through a
-modem, switches on a lamp, or anything else kinomi cannot do by itself.
+script that sends a message through Pushover (example below), an SMS
+through a modem, switches on a lamp, or anything else kinomi cannot do by
+itself.
 Available since kinomi 1.6.
 
 .. code-block:: toml
-   :caption: notifications/signal.toml
+   :caption: notifications/sms.toml
 
    config_version = 1
    type = "command"
    events = ["down", "up", "gap"]
 
    [command]
-   program = "scripts/signal.sh"
+   program = "scripts/sms.sh"
    args = ["+491701234567"]
    timeout = "30s"
 
@@ -26,7 +27,7 @@ warnings):
    :caption: kinomi.toml
 
    [commands]
-   allow = ["scripts/signal.sh"]
+   allow = ["scripts/sms.sh"]
 
 The message
 -----------
@@ -64,25 +65,88 @@ always the same, e.g. the recipient.
 An example script
 -----------------
 
+An SMS through a USB modem with ``gammu-smsd`` (Debian package
+``gammu-smsd``) reaches your phone even when the internet connection is
+the thing that is down:
+
 .. code-block:: sh
-   :caption: scripts/signal.sh
+   :caption: scripts/sms.sh
 
    #!/bin/sh
-   # Sends kinomi's message with signal-cli to the number in $1.
-   exec /usr/local/bin/signal-cli -a +491709876543 send -m "$KINOMI_TEXT" "$1"
+   # Sends kinomi's message as SMS to the number in $1.
+   exec /usr/bin/gammu-smsd-inject TEXT "$1" -text "$KINOMI_TEXT"
 
 Make it executable and private, then check the configuration:
 
 .. code-block:: sh
 
-   chmod 700 ~/.config/uptime-kinomi/scripts/signal.sh
+   chmod 700 ~/.config/uptime-kinomi/scripts/sms.sh
    uptime-kinomi check-config
 
 To try the script by hand, set the variable yourself:
 
 .. code-block:: sh
 
-   KINOMI_TEXT="test from kinomi" ~/.config/uptime-kinomi/scripts/signal.sh +491701234567
+   KINOMI_TEXT="test from kinomi" ~/.config/uptime-kinomi/scripts/sms.sh +491701234567
+
+Pushover
+--------
+
+`Pushover <https://pushover.net>`_ is a paid push service whose
+emergency messages repeat until someone acknowledges them. kinomi has no
+notifier of its own for it; a script with ``curl`` does the job. The token
+of your Pushover application and your user (or group) key go into a curl
+config file, so they appear neither in the script nor in ``ps``:
+
+.. code-block:: text
+   :caption: secrets/pushover.curl (chmod 600)
+
+   form-string = "token=your-application-token"
+   form-string = "user=your-user-or-group-key"
+
+.. code-block:: sh
+   :caption: scripts/pushover.sh (chmod 700)
+
+   #!/bin/sh
+   # Sends kinomi's message to Pushover. $1: the priority, -2 to 2
+   # (2: repeat every 60 s for up to an hour until acknowledged).
+   priority=${1:-0}
+   set -- --form-string "priority=$priority"
+   if [ "$priority" = 2 ]; then
+     set -- "$@" --form-string retry=60 --form-string expire=3600
+   fi
+   exec /usr/bin/curl --silent --fail --max-time 10 --output /dev/null \
+     --config "$HOME/.config/uptime-kinomi/secrets/pushover.curl" \
+     --form-string "title=$KINOMI_TITLE" --form-string "message=$KINOMI_TEXT" \
+     "$@" https://api.pushover.net/1/messages.json
+
+Two notifiers then give emergency alarms for ``down`` and normal messages
+for the rest:
+
+.. code-block:: toml
+   :caption: notifications/pushover-alarm.toml
+
+   config_version = 1
+   type = "command"
+   events = ["down", "reminder"]
+
+   [command]
+   program = "scripts/pushover.sh"
+   args = ["2"]
+
+.. code-block:: toml
+   :caption: notifications/pushover.toml
+
+   config_version = 1
+   type = "command"
+   events = ["up", "warn", "gap"]
+
+   [command]
+   program = "scripts/pushover.sh"
+
+with ``allow = ["scripts/pushover.sh"]`` in ``[commands]`` and both IDs in
+the monitors' ``notifications``. The same pattern works for other services
+with a simple web API.
 
 How it runs
 -----------

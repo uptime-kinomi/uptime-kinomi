@@ -1,0 +1,12 @@
+# Free space on the Pi's SD card. A full card stops logs, databases and
+# updates, often silently.
+config_version = 1
+type = "system"
+name = "SD card"
+interval = "10m"
+
+[system]
+check = "disk"
+path = "/"
+warn = "20%"        # the default
+fail = "1GB"        # failure below 1 GB free

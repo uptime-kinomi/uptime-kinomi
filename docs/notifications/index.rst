@@ -39,6 +39,12 @@ Which one should I use?
    * - Telegram
      - Messages in Telegram, to you or a group.
      - :doc:`telegram`
+   * - Signal
+     - Messages in Signal, to people or a group (with a helper in Docker).
+     - :doc:`signal`
+   * - Matrix
+     - Messages in a Matrix room (Element).
+     - :doc:`matrix`
    * - E-mail
      - Everyone has it; also for a team (several recipients).
      - :doc:`smtp`
@@ -49,7 +55,7 @@ Which one should I use?
      - Home Assistant, Node-RED, n8n, your own script.
      - :doc:`webhook`
    * - Your own program
-     - Anything else: Signal (``signal-cli``), SMS, a lamp.
+     - Anything else: Pushover, SMS, a lamp.
      - :doc:`command`
 
 .. toctree::
@@ -58,6 +64,8 @@ Which one should I use?
    ntfy
    gotify
    telegram
+   signal
+   matrix
    smtp
    webhook
    command
@@ -158,7 +166,7 @@ Common keys
 .. code-block:: toml
 
    config_version = 1
-   type = "ntfy"                  # ntfy | gotify | telegram | smtp | webhook | command
+   type = "ntfy"                  # ntfy | gotify | telegram | signal | matrix | smtp | webhook | command
    events = ["down", "up", "warn", "reminder", "gap"]
 
 Then the section of the type (``[ntfy]``, ``[gotify]``, ...), described on

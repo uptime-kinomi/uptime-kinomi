@@ -95,6 +95,9 @@ kinomi can watch its neighbours. ``127.0.0.1`` is the Pi itself:
    :language: toml
    :caption: monitors/mqtt.toml
 
+To also check the login, or a device's state on a topic, use an
+:doc:`mqtt` monitor instead.
+
 Keys
 ----
 

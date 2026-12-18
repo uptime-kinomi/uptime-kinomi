@@ -11,7 +11,9 @@
 
 pub mod command;
 pub mod gotify;
+pub mod matrix;
 pub mod ntfy;
+pub mod signal;
 pub mod smtp;
 pub mod telegram;
 pub mod webhook;
@@ -177,6 +179,8 @@ pub enum Type {
     Telegram,
     Smtp,
     Command,
+    Matrix,
+    Signal,
 }
 
 impl Type {
@@ -188,6 +192,8 @@ impl Type {
             Type::Telegram => "telegram",
             Type::Smtp => "smtp",
             Type::Command => "command",
+            Type::Matrix => "matrix",
+            Type::Signal => "signal",
         }
     }
 }
@@ -205,6 +211,8 @@ struct NotifierFile {
     telegram: Option<telegram::TelegramFile>,
     smtp: Option<smtp::SmtpFile>,
     command: Option<command::CommandFile>,
+    matrix: Option<matrix::MatrixFile>,
+    signal: Option<signal::SignalFile>,
 }
 
 /// Context for building a notifier from its file.
@@ -268,6 +276,8 @@ pub fn parse(id: &str, text: &str, ctx: &Context, p: &mut FileProblems) -> Optio
         (Type::Telegram, raw.telegram.is_some()),
         (Type::Smtp, raw.smtp.is_some()),
         (Type::Command, raw.command.is_some()),
+        (Type::Matrix, raw.matrix.is_some()),
+        (Type::Signal, raw.signal.is_some()),
     ];
     for (kind, present) in tables {
         if present && kind != raw.kind {
@@ -324,6 +334,14 @@ fn build_target(raw: NotifierFile, ctx: &Context, p: &mut FileProblems) -> Optio
         },
         Type::Command => match raw.command {
             Some(f) => boxed(command::build(f, ctx, p)),
+            None => missing(p),
+        },
+        Type::Matrix => match raw.matrix {
+            Some(f) => boxed(matrix::build(f, ctx, p)),
+            None => missing(p),
+        },
+        Type::Signal => match raw.signal {
+            Some(f) => boxed(signal::build(f, ctx, p)),
             None => missing(p),
         },
     }
@@ -388,7 +406,25 @@ pub fn post_json(
     headers: &[(&str, &str)],
     body: &str,
 ) -> Result<(), Failure> {
-    let mut request = agent.post(url).header("Content-Type", "application/json");
+    send_json(agent.post(url), headers, body)
+}
+
+/// PUT a JSON body (Matrix), like [`post_json`].
+pub fn put_json(
+    agent: &ureq::Agent,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Result<(), Failure> {
+    send_json(agent.put(url), headers, body)
+}
+
+fn send_json(
+    request: ureq::RequestBuilder<ureq::typestate::WithBody>,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Result<(), Failure> {
+    let mut request = request.header("Content-Type", "application/json");
     for (name, value) in headers {
         request = request.header(*name, *value);
     }

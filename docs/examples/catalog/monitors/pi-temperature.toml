@@ -1,0 +1,12 @@
+# The CPU temperature of the Pi. Above about 80 °C it slows itself down;
+# a fan that stopped or a closed case shows here first.
+config_version = 1
+type = "system"
+name = "Pi temperature"
+interval = "5m"
+retries = 2         # a short peak is no alarm
+
+[system]
+check = "temperature"
+warn = 70           # °C, the default
+fail = 80           # the default
