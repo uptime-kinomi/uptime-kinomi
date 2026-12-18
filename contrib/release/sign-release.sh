@@ -3,11 +3,11 @@
 #
 # Runs on the maintainer's machine, where the offline minisign key lives.
 #
-# Needs:    sh, curl, minisign, sha256sum or shasum, and a checkout of this
-#           repository (for keys/).
-# Optional: gh            - also verifies the build provenance attestations
-#                           (if it has 'gh attestation' and is logged in)
-#           GITHUB_TOKEN  - fine-grained token for this repository with
+# Needs:    sh, curl, minisign, cosign (apt install cosign), python3, git,
+#           sha256sum or shasum, and a checkout of this repository with the
+#           reviewed tag (for keys/ and the commit the binaries must come
+#           from). No GitHub login: the attestations are public.
+# Optional: GITHUB_TOKEN  - fine-grained token for this repository with
 #                           "Contents: read and write"; used to upload the
 #                           signature and publish. Without it, the script
 #                           prints what to do in the browser.
@@ -38,9 +38,15 @@ echo "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || die "tag must look like vX
 version=${tag#v}
 
 keys_dir=$(cd "$(dirname "$0")/../../keys" && pwd)
-for tool in curl minisign; do
-    command -v "$tool" >/dev/null || die "$tool is not installed"
+checkout=$(cd "$(dirname "$0")/../.." && pwd)
+for tool in curl minisign cosign python3 git; do
+    command -v "$tool" >/dev/null || die "$tool is not installed (cosign: apt install cosign)"
 done
+# The commit of the tag in this checkout: the one that was reviewed. The
+# binaries must have been built from it, not from whatever the tag on
+# GitHub points to now.
+commit=$(git -C "$checkout" rev-parse --verify --quiet "$tag^{commit}") ||
+    die "tag $tag is not in this checkout (git fetch --tags, then review it)"
 if command -v sha256sum >/dev/null; then
     sha256_check() { sha256sum -c "$1"; }
 elif command -v shasum >/dev/null; then
@@ -75,20 +81,51 @@ expected=$(printf '%s\n' $assets | LC_ALL=C sort | tr '\n' ' ')
 grep -Evq '^[0-9a-f]{64}  uptime-kinomi-[a-z0-9_]+$' SHA256SUMS && die "SHA256SUMS is malformed"
 sha256_check SHA256SUMS
 
-if command -v gh >/dev/null && gh attestation verify --help >/dev/null 2>&1 &&
-    gh auth status >/dev/null 2>&1; then
-    echo "==> Verifying build provenance (built by release.yml from $tag on a GitHub-hosted runner)"
-    for asset in $assets; do
-        gh attestation verify "$asset" \
-            --repo "$repo" \
-            --signer-workflow "$repo/.github/workflows/release.yml" \
-            --source-ref "refs/tags/$tag" \
-            --deny-self-hosted-runners >/dev/null
-        echo "$asset: OK"
+echo "==> Verifying build provenance: built by release.yml from $tag at"
+echo "    $(git -C "$checkout" log -1 --format='%h %s' "$commit") on a GitHub-hosted runner"
+# The attestations (Sigstore bundles) come from GitHub's public API, without
+# a login; cosign checks their signatures and certificates (workflow, tag,
+# commit), then the signed statement is read for the runner.
+for asset in $assets; do
+    digest=$(awk -v f="$asset" '$2 == f { print $1 }' SHA256SUMS)
+    fetch -H "Accept: application/vnd.github+json" \
+        "$api/attestations/sha256:$digest" >"$asset.attestations.json" ||
+        die "$asset: no attestations found"
+    python3 -I - "$asset" <<'PY'
+import json, sys
+asset = sys.argv[1]
+with open(asset + ".attestations.json") as f:
+    found = json.load(f).get("attestations", [])
+for i, a in enumerate(found[:10]):
+    with open(f"{asset}.bundle{i}.json", "w") as out:
+        json.dump(a["bundle"], out)
+PY
+    ok=false
+    for bundle in "$asset".bundle*.json; do
+        [ -f "$bundle" ] || break
+        cosign verify-blob-attestation --new-bundle-format --bundle "$bundle" \
+            --type https://slsa.dev/provenance/v1 \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/$repo/.github/workflows/release.yml@refs/tags/$tag" \
+            --certificate-github-workflow-repository "$repo" \
+            --certificate-github-workflow-ref "refs/tags/$tag" \
+            --certificate-github-workflow-sha "$commit" \
+            "$asset" >/dev/null 2>&1 || continue
+        # Verified above: the statement in this bundle is signed.
+        python3 -I - "$bundle" <<'PY' || continue
+import base64, json, sys
+with open(sys.argv[1]) as f:
+    bundle = json.load(f)
+statement = json.loads(base64.b64decode(bundle["dsseEnvelope"]["payload"]))
+internal = statement["predicate"]["buildDefinition"].get("internalParameters", {})
+sys.exit(internal.get("github", {}).get("runner_environment") != "github-hosted")
+PY
+        ok=true
+        break
     done
-else
-    echo "==> skipping the build provenance check (needs a logged-in gh with 'gh attestation')"
-fi
+    $ok || die "$asset: no attestation for release.yml at $tag ($commit) on a GitHub-hosted runner"
+    echo "$asset: OK"
+done
 
 echo
 cat SHA256SUMS

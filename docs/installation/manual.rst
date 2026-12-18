@@ -191,7 +191,7 @@ loginctl enable-linger pi`` once.
 Step 7 (optional): weekly updates
 ---------------------------------
 
-The update timer runs ``uptime-kinomi self-update`` every Monday morning,
+The update timer runs ``uptime-kinomi self-update`` once a week,
 checks your configuration with the new version, restarts the service, and
 goes back to the old version if anything fails
 (:doc:`/operations/updates`):

@@ -1,0 +1,44 @@
+2026-12-18T16:40:51Z event=START version=0.4.0 monitors=7
+2026-12-18T16:40:51Z monitor=closed result=DOWN latency_ms=0 msg="connection refused"
+2026-12-18T16:40:51Z event=NOTIFY monitor=closed notifier=hook-ok kind=down ok=true
+2026-12-18T16:40:53Z monitor=flaky result=FAIL latency_ms=0 msg="connection refused"
+2026-12-18T16:40:54Z monitor=maint result=MAINT latency_ms=0 msg=connected
+2026-12-18T16:40:56Z monitor=port result=UP latency_ms=0 msg=connected
+2026-12-18T16:40:58Z monitor=secure result=WARN latency_ms=5 cert_expires=2026-12-28 msg="HTTP 200, certificate expires in 9 days"
+2026-12-18T16:40:59Z monitor=web result=UP latency_ms=1 msg="HTTP 200"
+2026-12-18T16:41:01Z monitor=closed result=DOWN latency_ms=0 msg="connection refused"
+2026-12-18T16:41:03Z monitor=flaky result=FAIL latency_ms=0 msg="connection refused"
+2026-12-18T16:41:04Z monitor=maint result=MAINT latency_ms=0 msg=connected
+2026-12-18T16:41:06Z monitor=port result=UP latency_ms=0 msg=connected
+2026-12-18T16:41:06Z monitor=job result=UP msg=push
+2026-12-18T16:41:08Z monitor=secure result=WARN latency_ms=3 cert_expires=2026-12-28 msg="HTTP 200, certificate expires in 9 days"
+2026-12-18T16:41:08Z monitor=job result=DOWN msg="push: status=down"
+2026-12-18T16:41:09Z monitor=web result=UP latency_ms=1 msg="HTTP 200"
+2026-12-18T16:41:11Z monitor=closed result=DOWN latency_ms=0 msg="connection refused"
+2026-12-18T16:41:13Z monitor=flaky result=FAIL latency_ms=0 msg="connection refused"
+2026-12-18T16:41:14Z monitor=maint result=MAINT latency_ms=0 msg=connected
+2026-12-18T16:41:16Z monitor=port result=UP latency_ms=0 msg=connected
+2026-12-18T16:41:18Z monitor=secure result=WARN latency_ms=3 cert_expires=2026-12-28 msg="HTTP 200, certificate expires in 9 days"
+2026-12-18T16:41:19Z monitor=web result=UP latency_ms=1 msg="HTTP 200"
+2026-12-18T16:41:21Z monitor=closed result=DOWN latency_ms=0 msg="connection refused"
+2026-12-18T16:41:23Z monitor=flaky result=FAIL latency_ms=0 msg="connection refused"
+2026-12-18T16:41:24Z monitor=maint result=MAINT latency_ms=0 msg=connected
+2026-12-18T16:41:26Z monitor=port result=UP latency_ms=0 msg=connected
+2026-12-18T16:41:26Z event=NOTIFY monitor=closed notifier=hook-fail kind=down ok=false msg="HTTP 500"
+2026-12-18T16:41:28Z monitor=secure result=WARN latency_ms=2 cert_expires=2026-12-28 msg="HTTP 200, certificate expires in 9 days"
+2026-12-18T16:41:29Z monitor=web result=UP latency_ms=1 msg="HTTP 200"
+2026-12-18T16:41:31Z monitor=closed result=DOWN latency_ms=0 msg="connection refused"
+2026-12-18T16:41:33Z monitor=flaky result=FAIL latency_ms=0 msg="connection refused"
+2026-12-18T16:41:34Z monitor=maint result=MAINT latency_ms=0 msg=connected
+2026-12-18T16:41:36Z monitor=port result=UP latency_ms=0 msg=connected
+2026-12-18T16:41:38Z monitor=secure result=WARN latency_ms=2 cert_expires=2026-12-28 msg="HTTP 200, certificate expires in 9 days"
+2026-12-18T16:41:39Z monitor=web result=UP latency_ms=2 msg="HTTP 200"
+2026-12-18T16:41:41Z monitor=closed result=DOWN latency_ms=0 msg="connection refused"
+2026-12-18T16:41:43Z monitor=flaky result=FAIL latency_ms=0 msg="connection refused"
+2026-12-18T16:41:44Z monitor=maint result=MAINT latency_ms=0 msg=connected
+2026-12-18T16:41:46Z monitor=port result=UP latency_ms=0 msg=connected
+2026-12-18T16:41:48Z monitor=secure result=WARN latency_ms=2 cert_expires=2026-12-28 msg="HTTP 200, certificate expires in 9 days"
+2026-12-18T16:41:49Z monitor=web result=UP latency_ms=1 msg="HTTP 200"
+2026-12-18T16:41:51Z monitor=closed result=DOWN latency_ms=0 msg="connection refused"
+2026-12-18T16:41:53Z monitor=flaky result=FAIL latency_ms=0 msg="connection refused"
+2026-12-18T16:41:53Z event=STOP

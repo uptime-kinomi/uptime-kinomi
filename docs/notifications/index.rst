@@ -113,8 +113,10 @@ For example: everything to your phone, but only ``down`` and ``up`` to the
 family chat.
 
 There are no notifications during maintenance windows (except ``up`` from
-a push with ``status=up``), and a monitor that
-was already DOWN before a restart does not notify again.
+a push with ``status=up``), and a monitor that was already DOWN before a
+restart does not notify again, except to channels that had not got the
+``down`` message yet (e.g. because kinomi stopped first): they get it
+after the restart.
 
 Did it arrive?
 --------------
@@ -128,7 +130,9 @@ Every notification is logged with its result:
 
 kinomi tries each notification up to three times (after 5 and 30
 seconds), except when another attempt cannot help (``HTTP 401``, ``HTTP
-404`` and the like). Messages still waiting when kinomi stops (e.g. for an
+404`` and the like). Each channel works on its own: one that is down does
+not delay the others; while it is down, it keeps only the newest reminder
+of each monitor. Messages still waiting when kinomi stops (e.g. for an
 update) are sent before it ends, for up to 20 seconds. ``ok=false`` means
 it was not delivered; ``msg`` says why:
 

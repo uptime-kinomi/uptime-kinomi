@@ -120,6 +120,9 @@ pub struct History {
     /// The monitor was disabled (`enabled = false`) when the state was
     /// saved: its `last_check` says nothing about pushes since then.
     pub paused: bool,
+    /// While DOWN: the notifiers that delivered the `down` message.
+    /// `None`: not DOWN, or not known (state files before 1.6).
+    pub down_delivered: Option<Vec<String>>,
     recent_max: usize,
     history_days: i64,
 }
@@ -135,6 +138,7 @@ impl History {
             cert_expires: None,
             covered_until: None,
             covered_events: 0,
+            down_delivered: None,
             recent: VecDeque::new(),
             hourly: BTreeMap::new(),
             daily: BTreeMap::new(),
@@ -172,6 +176,8 @@ impl History {
             LogResult::Maint => self.state,
         };
         if state != self.state {
+            // A new DOWN: no notifier has delivered its message yet.
+            self.down_delivered = (state == State::Down).then(Vec::new);
             self.state = state;
             self.state_since = Some(time);
             self.changes.push_back((time, state));
@@ -238,6 +244,19 @@ impl History {
             .or_default()
             .add(bucket);
         self.prune(time);
+    }
+
+    /// `notifier` delivered the `down` message of the current DOWN state
+    /// (live, or a `NOTIFY` line of the log at `time`).
+    pub fn record_down_delivered(&mut self, time: i64, notifier: &str) {
+        if self.state != State::Down || self.state_since.is_some_and(|s| time < s) {
+            return;
+        }
+        if let Some(delivered) = &mut self.down_delivered {
+            if !delivered.iter().any(|n| n == notifier) {
+                delivered.push(notifier.to_string());
+            }
+        }
     }
 
     fn push_beat(&mut self, beat: BeatRecord) {

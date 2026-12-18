@@ -107,8 +107,17 @@ fn apply(
         }
         return;
     }
+    // A delivered `down`: no need to send it again after a restart.
+    if line.get("event") == Some("NOTIFY") {
+        if line.get("kind") == Some("down") && line.get("ok") == Some("true") {
+            if let Some(notifier) = line.get("notifier") {
+                history.record_down_delivered(line.time, notifier);
+            }
+        }
+        return;
+    }
     // Only results (incl. SKIPPED) are in a history and in covered_events;
-    // other lines of the monitor (event=NOTIFY) must not use up the count.
+    // other lines of the monitor must not use up the count.
     if line.get("result").is_none() {
         return;
     }
@@ -253,6 +262,30 @@ mod tests {
 
     fn write_log(dir: &Path, name: &str, lines: &[&str]) {
         fs::write(dir.join(name), lines.join("\n") + "\n").unwrap();
+    }
+
+    #[test]
+    fn delivered_down_messages_are_replayed() {
+        let dir = TestDir::new("replay-notify");
+        write_log(
+            dir.path(),
+            "2026-10-22.log",
+            &[
+                "2026-10-22T09:00:00Z event=NOTIFY monitor=a notifier=old kind=down ok=true",
+                "2026-10-22T10:00:00Z monitor=a result=DOWN msg=timeout",
+                "2026-10-22T10:00:01Z event=NOTIFY monitor=a notifier=chat kind=down ok=false msg=\"HTTP 500\"",
+                "2026-10-22T10:00:01Z event=NOTIFY monitor=a notifier=phone kind=down ok=true",
+                "2026-10-22T10:00:02Z event=NOTIFY monitor=a notifier=mail kind=up ok=true",
+            ],
+        );
+        let mut histories = HashMap::new();
+        histories.insert("a".to_string(), History::new(50, 400));
+        replay(dir.path(), &mut histories).unwrap();
+        // Only deliveries of this DOWN count (not the one before it).
+        assert_eq!(
+            histories["a"].down_delivered,
+            Some(vec!["phone".to_string()])
+        );
     }
 
     #[test]

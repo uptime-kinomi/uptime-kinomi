@@ -106,7 +106,7 @@ What the script did
 #. It installed the program as ``~/.local/bin/uptime-kinomi``.
 #. It installed and started two systemd **user** units: the service
    ``uptime-kinomi`` and the timer ``uptime-kinomi-update.timer``, which
-   updates kinomi every Monday morning (see :doc:`/operations/updates`).
+   updates kinomi once a week (see :doc:`/operations/updates`).
 #. It enabled *lingering* for your user, so that your services run without
    you being logged in and start at boot.
 

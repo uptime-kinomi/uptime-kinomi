@@ -10,8 +10,10 @@ Automatic weekly updates
 ------------------------
 
 ``install.sh`` and the Ansible roles enable a timer that updates kinomi
-every Monday between 04:00 and 06:00. If the Pi was off at that time, the
-update runs after the next boot. Each run:
+once a week, at a time of its own: a random point in the week, the same
+every week for each Pi, so that not all installations update at the same
+moment. ``systemctl --user list-timers`` shows when. If the Pi was off at
+that time, the update runs after the next boot. Each run:
 
 #. runs ``self-update``; if there is no new release, it stops here;
 #. checks your configuration with the new version, and goes back to the

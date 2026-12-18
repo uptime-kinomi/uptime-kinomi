@@ -5,9 +5,13 @@ Description=Weekly uptime-kinomi self-update
 Documentation=https://github.com/uptime-kinomi/uptime-kinomi
 
 [Timer]
-OnCalendar=Mon *-*-* 04:00
-# Spread the downloads; catch up after the board was off at that time.
-RandomizedDelaySec=2h
+# Once a week at a time of its own: a random point in the week, the same
+# every week (derived from the machine ID, systemd 247 or newer), so not
+# every installation updates at the same moment. Catch up after the board
+# was off at that time.
+OnCalendar=Mon *-*-* 00:00
+RandomizedDelaySec=1w
+FixedRandomDelay=true
 Persistent=true
 
 [Install]

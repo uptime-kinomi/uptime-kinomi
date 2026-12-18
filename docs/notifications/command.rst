@@ -164,8 +164,8 @@ How it runs
   delivered the message before something else went wrong, let it exit 0,
   or the message is sent twice.
 * After ``timeout`` (default 15 s, at most 60 s) the program and
-  everything it started are stopped. Messages are sent one after the
-  other, so a slow program delays the other notifiers.
+  everything it started are stopped. A slow program only delays the
+  next messages of this notifier, not the others.
 
 Keys
 ----

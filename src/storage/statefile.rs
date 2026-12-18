@@ -55,6 +55,10 @@ pub fn to_toml(monitor: &str, h: &History) -> String {
     if h.paused {
         let _ = writeln!(out, "paused = true");
     }
+    if let Some(delivered) = &h.down_delivered {
+        let list: Vec<String> = delivered.iter().map(|n| quote(n)).collect();
+        let _ = writeln!(out, "down_delivered = [{}]", list.join(", "));
+    }
     if let Some((t, msg)) = &h.last_error {
         let _ = writeln!(out, "last_error_time = {}", quote(&time(*t)));
         let _ = writeln!(out, "last_error = {}", quote(msg));
@@ -142,6 +146,8 @@ struct StateFile {
     last_msg: String,
     #[serde(default)]
     paused: bool,
+    /// Since 1.6, while DOWN.
+    down_delivered: Option<Vec<String>>,
     last_error_time: Option<String>,
     last_error: Option<String>,
     #[serde(default)]
@@ -263,6 +269,9 @@ pub fn from_toml(text: &str, monitor: &str, history: &mut History) -> Result<(),
     history.covered_events = file.covered_events.unwrap_or(u32::MAX);
     history.last_error = last_error;
     history.paused = file.paused;
+    history.down_delivered = file
+        .down_delivered
+        .filter(|_| restored.state == State::Down);
     history.recent = restored.recent;
     history.hourly = restored.hourly;
     history.daily = restored.daily;
@@ -365,6 +374,7 @@ mod tests {
         h.record_check(T - 3600, LogResult::Fail, Some(5000), "timeout", None);
         h.record_check(T, LogResult::Down, None, "a \"quoted\"\nmessage", None);
         h.record_skip(T + 10, 1);
+        h.record_down_delivered(T + 5, "phone");
         h
     }
 
@@ -375,6 +385,7 @@ mod tests {
         let mut restored = History::new(50, 400);
         from_toml(&text, "blog", &mut restored).unwrap();
         assert_eq!(restored, h);
+        assert!(text.contains("down_delivered = [\"phone\"]\n"), "{text}");
         // Files of 0.4.0 and older have no covered_events: the whole second
         // of covered_until counts as included, as before.
         let old: String = text

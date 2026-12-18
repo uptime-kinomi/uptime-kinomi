@@ -1042,14 +1042,20 @@ history and notifications.
 | `gap` | kinomi was not running for at least `[gaps] alert_after` (§10.7); sent to `[gaps] notifications`, not tied to a monitor (since 1.4) |
 
 No notifications during `MAINTENANCE`, except `up` from a push (§14.2). Notifications are never
-skipped by the queue (§6). They are sent one after the other by a dedicated
-thread, each request with a 15 s timeout (an `smtp` conversation: 30 s; a
+skipped by the queue (§6). Every notifier has its own queue and thread
+(since 1.6), so a slow or unreachable one does not hold up the others; its
+own messages are sent one after the other, each request with a 15 s timeout (an `smtp` conversation: 30 s; a
 `command` notifier: its `timeout`), with up to 3 attempts (retries after
 5 s and 30 s). No retry after an answer that will not change (HTTP 4xx
 other than 408 and 429: a wrong token, an unknown room), nor after an
 e-mail that reached some of its recipients or whose end the server did
 not confirm (§5.3): it may have arrived. When kinomi stops, the queued
-messages are still sent, one attempt each, for up to 20 s. Every result is logged:
+messages are still sent, one attempt each, for up to 20 s.
+A `reminder` replaces a reminder of the same monitor still waiting in
+that notifier's queue (logged `ok=false msg="dropped (a newer reminder is
+waiting)"`), and gets a single attempt if the notifier's last message
+failed. A queue holds at most 500 messages; beyond, the oldest reminder
+(or else the oldest message) is dropped and logged the same way. Every result is logged:
 
 ```
 2026-10-22T14:05:11Z event=NOTIFY monitor=blog notifier=phone kind=down ok=true
@@ -1057,7 +1063,13 @@ messages are still sent, one attempt each, for up to 20 s. Every result is logge
 ```
 
 A monitor that is already DOWN when kinomi starts (restored from its state
-file) gets no new `down` notification. Reminders keep their schedule across
+file) gets no new `down` notification, except to notifiers that had not
+delivered it (since 1.6: a failure, kinomi stopped before it was sent): it
+is sent to them, with the time and reason of the change, at the first
+result after the start if the monitor is still DOWN, and at once for a push
+monitor (it is not checked after a start). Which notifiers delivered it is
+kept in the state file (`down_delivered`) and follows from the
+`event=NOTIFY ... kind=down ok=true` lines of the log. Reminders keep their schedule across
 restarts: every `resend_interval` after the monitor went DOWN
 (`state_since`); one that was due while kinomi was not running is not sent
 late. After a maintenance window the state
@@ -1232,8 +1244,9 @@ timeout = "15s"                  # default 15 s, 1 s to 60 s
   (`exit 1`, `killed by signal 9`, `timeout`, `cannot start program`): a
   program that must not run twice for one message exits 0 once it has
   delivered it.
-- Messages are sent one after the other (§5.1), so a slow program
-  delays the other notifiers: at most 60 s per attempt.
+- The messages of one notifier are sent one after the other (§5.1): a
+  slow program delays only its own next messages, at most 60 s per
+  attempt.
 - Compatibility: a new notifier type, a 1.x minor release (§16).
 
 ```toml
@@ -1388,6 +1401,7 @@ last_check = "2026-10-22T14:10:00Z"
 cert_expires = "2026-12-01T00:00:00Z"
 last_msg = "HTTP 200"
 # paused = true                          # only while the monitor is disabled
+# down_delivered = ["phone"]             # only while DOWN (since 1.6): notifiers that delivered the down message
 last_error_time = "2026-10-19T23:12:00Z"  # last FAIL or DOWN
 last_error = "timeout"
 # heartbeat bar: time, result, latency in ms
@@ -2085,17 +2099,23 @@ the matching public keys are compiled into kinomi.
      "latest", and without `SHA256SUMS.minisig` it is refused even with
      `--release`.
   2. The maintainer runs `contrib/release/sign-release.sh vX.Y.Z` on their
-     own machine, in a checkout of the repository (for `keys/`). It needs
-     only `sh`, `curl`, `minisign` and `sha256sum` (or `shasum`). It downloads the
-     assets, verifies the checksums (and the attestations if `gh` is
-     installed), signs `SHA256SUMS` with `minisign -S -t "uptime-kinomi X.Y.Z"`
-     and checks the signature against `keys/`.
+     own machine, in a checkout of the repository with the reviewed tag
+     (for `keys/` and its commit). It needs `sh`, `curl`, `minisign`,
+     `cosign` (Debian package), `python3`, `git` and `sha256sum` (or
+     `shasum`), and no GitHub login. It downloads the assets, verifies the
+     checksums, then the attestation of every binary (fetched from GitHub's
+     public API, checked by cosign): built by `release.yml` for that tag,
+     from **the commit the tag has in the local checkout** (not whatever the
+     tag on GitHub points to), on a GitHub-hosted runner. Only then it signs
+     `SHA256SUMS` with `minisign -S -t "uptime-kinomi X.Y.Z"` and checks the
+     signature against `keys/`.
   3. The signature is uploaded and the release is marked as "latest": by the
      script with a fine-grained `GITHUB_TOKEN` (this repository only,
      "Contents: read and write"), or by hand in the browser.
 
   So a compromised GitHub account or CI can publish a release, but not one
-  that any installed kinomi accepts.
+  that any installed kinomi accepts, and replaced binaries or a moved tag
+  are noticed before signing.
 - **Manual verification** (documented in the manual installation guide,
   `docs/installation/manual.rst`):
   `minisign -Vm SHA256SUMS -P <public key from the table above>` and then
@@ -2149,9 +2169,11 @@ it back into place (the newer binary is discarded).
 ### 12.3 Weekly update timer
 
 `contrib/systemd/user/uptime-kinomi-update.timer` starts
-`uptime-kinomi-update.service` (a oneshot user unit) on Mondays at 04:00 plus
-a random delay of up to 2 h (`Persistent=true`: a missed run is made up after
-boot). The service:
+`uptime-kinomi-update.service` (a oneshot user unit) once a week at a
+random point in the week that stays the same for each machine
+(`RandomizedDelaySec=1w`, `FixedRandomDelay=true`: derived from the machine
+ID), so installations do not all update at the same moment
+(`Persistent=true`: a missed run is made up after boot). The service:
 
 1. runs `self-update`; if the version did not change, it stops (exit 0);
 2. runs `check-config` with the new version; if that fails, it runs

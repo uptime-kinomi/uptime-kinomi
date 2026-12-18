@@ -58,6 +58,10 @@ struct Service {
     /// Push monitors whose deadline still comes from the state file (until
     /// the first push or missed deadline): recomputed after a clock jump.
     push_restored: Vec<Option<RestoredPush>>,
+    /// Per monitor: notifiers whose `down` message was not delivered before
+    /// the restart (the monitor is still DOWN). Sent with the first result
+    /// after the start, if it is still DOWN; for push monitors at once.
+    down_unsent: Vec<Vec<String>>,
     started: Instant,
     maintenance: Arc<Vec<Maintenance>>,
     /// The server's Basic Auth, for `event=AUTH_FAIL` (SPEC.md §9.3).
@@ -183,6 +187,7 @@ pub fn run(mut config: Config) -> Result<(), String> {
         let (job_tx, job_rx) = mpsc::channel();
         notifier_thread = notifiers::spawn(notifier_list, job_rx, tx.clone());
         service.notify_tx = Some(job_tx);
+        service.send_unsent_down_of_push_monitors(clock::unix_seconds(SystemTime::now()));
     }
     let enabled = service
         .monitors
@@ -508,6 +513,26 @@ impl Service {
                 }
             })
             .collect();
+        let down_unsent = monitors
+            .iter()
+            .map(|m| {
+                let h = &histories[&m.id];
+                match (&h.down_delivered, m.enabled && h.state == State::Down) {
+                    (Some(delivered), true) => m
+                        .notifications
+                        .iter()
+                        .filter(|id| !delivered.contains(id))
+                        .filter(|id| {
+                            notifiers
+                                .iter()
+                                .any(|n| &n.id == *id && n.events.contains(&notifiers::Kind::Down))
+                        })
+                        .cloned()
+                        .collect(),
+                    _ => Vec::new(),
+                }
+            })
+            .collect();
         let tag_members: Vec<Vec<usize>> = (0..monitors.len())
             .map(|i| crate::monitors::tag::members(&monitors, i))
             .collect();
@@ -529,6 +554,7 @@ impl Service {
             notify,
             push_deadline,
             push_restored,
+            down_unsent,
             started,
             maintenance,
             auth: None,
@@ -576,6 +602,11 @@ impl Service {
                 error,
                 time,
             } => {
+                if kind == notifiers::Kind::Down && error.is_none() {
+                    if let Some(h) = self.histories.get_mut(&monitor_id) {
+                        h.record_down_delivered(clock::unix_seconds(time), &notifier);
+                    }
+                }
                 let ok = if error.is_some() { "false" } else { "true" };
                 let mut fields = vec![("event", "NOTIFY")];
                 // Not for a gap message: it is about kinomi, not a monitor.
@@ -722,6 +753,52 @@ impl Service {
             );
         }
         self.notify(monitor, before, after, &result.msg, t);
+        // The first result after a restart: a `down` that did not reach
+        // everyone before is sent now, if the monitor is still DOWN.
+        let unsent = std::mem::take(&mut self.down_unsent[monitor]);
+        if !unsent.is_empty() && after == State::Down && before == State::Down {
+            self.send_unsent_down(monitor, &unsent);
+        }
+    }
+
+    /// Push monitors are not checked after a start: their unsent `down`
+    /// goes out at once (outside maintenance).
+    fn send_unsent_down_of_push_monitors(&mut self, t: i64) {
+        for monitor in 0..self.monitors.len() {
+            if self.monitors[monitor].kind != Kind::Push || self.in_maintenance(monitor, t) {
+                continue;
+            }
+            let unsent = std::mem::take(&mut self.down_unsent[monitor]);
+            if !unsent.is_empty() {
+                self.send_unsent_down(monitor, &unsent);
+            }
+        }
+    }
+
+    /// The `down` message of the current DOWN state, as it was (time and
+    /// reason of the change), to the notifiers `ids`.
+    fn send_unsent_down(&mut self, monitor: usize, ids: &[String]) {
+        let m = &self.monitors[monitor];
+        let Some(h) = self.histories.get(&m.id) else {
+            return;
+        };
+        let since = h
+            .state_since
+            .unwrap_or_else(|| clock::unix_seconds(SystemTime::now()));
+        let detail = h
+            .last_error
+            .as_ref()
+            .map_or(h.last_msg.as_str(), |(_, msg)| msg.as_str());
+        let message = Arc::new(Message {
+            kind: notifiers::Kind::Down,
+            monitor_id: m.id.clone(),
+            monitor_name: m.name.clone(),
+            detail: detail.to_string(),
+            time: since,
+            local_time: render::html::format_time(&self.tz, since, "%Y-%m-%d %H:%M %Z"),
+            down_for: None,
+        });
+        self.send(&message, ids);
     }
 
     fn in_maintenance(&self, monitor: usize, t: i64) -> bool {
@@ -1547,6 +1624,88 @@ mod tests {
     /// A service with `[gaps]` (alert after 15 min, to the webhook `hook`),
     /// whose previous run ended at `last`; notifications go to the returned
     /// receiver.
+    #[test]
+    fn an_undelivered_down_is_sent_after_a_restart() {
+        let dir = TestDir::new("down-unsent");
+        dir.write(
+            "kinomi.toml",
+            &format!(
+                "config_version = 1\n[storage]\ndata_dir = \"{}/data\"\n[pages]\ntimezone = \"UTC\"\n",
+                dir.path().display()
+            ),
+        );
+        dir.write(
+            "monitors/a.toml",
+            "config_version = 1\nname = \"A\"\ntype = \"tcp\"\nretries = 0\n\
+             notifications = [\"phone\", \"chat\"]\n[tcp]\nhost = \"127.0.0.1\"\nport = 9\n",
+        );
+        dir.write(
+            "monitors/p.toml",
+            "config_version = 1\nname = \"P\"\ntype = \"push\"\nnotifications = [\"phone\"]\n\
+             [push]\ntoken = \"5DL4Ue-DJIalgFQqYKfgIXQPsr2FHWjl9SDa6AffU7M\"\n",
+        );
+        for id in ["phone", "chat"] {
+            dir.write(
+                &format!("notifications/{id}.toml"),
+                "config_version = 1\ntype = \"webhook\"\n[webhook]\nurl = \"http://127.0.0.1:9/\"\n",
+            );
+        }
+        // Before the restart: both went DOWN; only the phone got A's down.
+        let now = clock::unix_seconds(SystemTime::now());
+        let at = |s: i64| clock::format_rfc3339(clock::from_unix(now - s));
+        let day = clock::format_date(clock::from_unix(now - 60));
+        std::fs::create_dir_all(dir.path().join("data/log")).unwrap();
+        std::fs::write(
+            dir.path().join(format!("data/log/{day}.log")),
+            format!(
+                "{} monitor=a result=DOWN msg=\"connection refused\"\n\
+                 {} event=NOTIFY monitor=a notifier=phone kind=down ok=true\n\
+                 {} event=NOTIFY monitor=a notifier=chat kind=down ok=false msg=timeout\n\
+                 {} monitor=p result=DOWN msg=\"no push received\"\n",
+                at(60),
+                at(59),
+                at(59),
+                at(50)
+            ),
+        )
+        .unwrap();
+        let env = |_: &str| None;
+        let (config, problems) = crate::config::load(dir.path(), &env, None);
+        let mut config = config.unwrap_or_else(|| panic!("{problems:?}"));
+        let maintenance = Arc::new(std::mem::take(&mut config.maintenance));
+        let notifiers = Arc::new(std::mem::take(&mut config.notifiers));
+        let mut service = Service::open(config, timezone("UTC"), notifiers, maintenance).unwrap();
+        let (tx, jobs) = mpsc::channel();
+        service.notify_tx = Some(tx);
+        let names: Vec<String> = service.notifiers.iter().map(|n| n.id.clone()).collect();
+        let job_names = |jobs: &std::sync::mpsc::Receiver<Job>| -> Vec<(String, String, i64)> {
+            jobs.try_iter()
+                .map(|j| {
+                    assert_eq!(j.message.kind, notifiers::Kind::Down);
+                    (
+                        j.message.monitor_id.clone(),
+                        names[j.notifier].clone(),
+                        j.message.time,
+                    )
+                })
+                .collect()
+        };
+        // The push monitor is not checked: its down goes out at once.
+        service.send_unsent_down_of_push_monitors(now);
+        assert_eq!(job_names(&jobs), [("p".into(), "phone".into(), now - 50)]);
+        // A is checked: still DOWN, so the chat gets the down it missed,
+        // with the time A went DOWN; and only once.
+        let a = service.monitors.iter().position(|m| m.id == "a").unwrap();
+        for _ in 0..2 {
+            service.handle(Event::Done {
+                monitor: a,
+                result: CheckResult::fail(None, "connection refused"),
+                time: SystemTime::now(),
+            });
+        }
+        assert_eq!(job_names(&jobs), [("a".into(), "chat".into(), now - 60)]);
+    }
+
     fn gap_service(dir: &TestDir, last: LastRun) -> (Service, std::sync::mpsc::Receiver<Job>) {
         dir.write(
             "kinomi.toml",

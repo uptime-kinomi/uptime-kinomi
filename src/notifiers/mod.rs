@@ -18,11 +18,12 @@ pub mod smtp;
 pub mod telegram;
 pub mod webhook;
 
+use std::collections::VecDeque;
 use std::fs::Metadata;
 use std::path::Path;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
@@ -493,40 +494,124 @@ fn new_agent() -> ureq::Agent {
         .new_agent()
 }
 
-/// Send queued notifications one after the other, with retries, and report
-/// each result back to the event loop.
+/// Messages waiting per notifier at most; beyond, the oldest reminder (or
+/// else the oldest message) is dropped.
+const MAX_QUEUED: usize = 500;
+
+/// The waiting messages of one notifier.
+#[derive(Default)]
+struct Queue {
+    state: Mutex<QueueState>,
+    ready: Condvar,
+}
+
+#[derive(Default)]
+struct QueueState {
+    messages: VecDeque<Arc<Message>>,
+    closed: bool,
+}
+
+impl Queue {
+    /// Add `message`; returns what it replaced or pushed out. A reminder
+    /// replaces a waiting reminder of the same monitor: only the newest
+    /// says something new.
+    fn push(&self, message: Arc<Message>) -> Vec<Arc<Message>> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut dropped = Vec::new();
+        if message.kind == Kind::Reminder {
+            state.messages.retain(|m| {
+                let old = m.kind == Kind::Reminder && m.monitor_id == message.monitor_id;
+                if old {
+                    dropped.push(m.clone());
+                }
+                !old
+            });
+        }
+        if state.messages.len() >= MAX_QUEUED {
+            let oldest = state
+                .messages
+                .iter()
+                .position(|m| m.kind == Kind::Reminder)
+                .unwrap_or(0);
+            dropped.extend(state.messages.remove(oldest));
+        }
+        state.messages.push_back(message);
+        self.ready.notify_one();
+        dropped
+    }
+
+    /// The next message; `None` once the queue is closed and empty.
+    fn pop(&self) -> Option<Arc<Message>> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            if let Some(message) = state.messages.pop_front() {
+                return Some(message);
+            }
+            if state.closed {
+                return None;
+            }
+            state = self.ready.wait(state).unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    fn close(&self) {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).closed = true;
+        self.ready.notify_all();
+    }
+}
+
+fn notified(message: &Message, notifier: &str, error: Option<String>) -> Event {
+    Event::Notified {
+        monitor_id: message.monitor_id.clone(),
+        notifier: notifier.to_string(),
+        kind: message.kind,
+        error,
+        time: SystemTime::now(),
+    }
+}
+
+/// Send queued notifications: every notifier in a thread of its own, so a
+/// slow or failing one does not hold up the others, its messages one after
+/// the other with retries. Every result is reported to the event loop. The
+/// returned thread ends once `jobs` is closed and every notifier has sent
+/// what was waiting.
 pub fn spawn(
     notifiers: Arc<Vec<Notifier>>,
     jobs: Receiver<Job>,
     events: Sender<Event>,
 ) -> Option<thread::JoinHandle<()>> {
-    let agent = new_agent();
+    let queues: Vec<Arc<Queue>> = notifiers.iter().map(|_| Arc::default()).collect();
+    let mut workers = Vec::new();
+    for (index, queue) in queues.iter().enumerate() {
+        let (notifiers, queue, events) = (notifiers.clone(), queue.clone(), events.clone());
+        let spawned = thread::Builder::new()
+            .name(format!("notifier-{index}"))
+            .spawn(move || deliver(&notifiers[index], &queue, &events));
+        match spawned {
+            Ok(worker) => workers.push(worker),
+            Err(e) => {
+                eprintln!("error: cannot start a notifier thread: {e}");
+                return None;
+            }
+        }
+    }
     let spawned = thread::Builder::new()
         .name("notifier".into())
         .spawn(move || {
             for job in jobs {
-                let notifier = &notifiers[job.notifier];
-                let mut result = notifier.target.send(&agent, &job.message);
-                for delay in RETRY_DELAYS {
-                    if result.as_ref().is_ok() || result.as_ref().is_err_and(|f| !f.retry) {
-                        break;
-                    }
-                    // While kinomi stops, every message gets one attempt.
-                    if !pause_unless_stopping(delay) {
-                        break;
-                    }
-                    result = notifier.target.send(&agent, &job.message);
-                }
-                let event = Event::Notified {
-                    monitor_id: job.message.monitor_id.clone(),
-                    notifier: notifier.id.clone(),
-                    kind: job.message.kind,
-                    error: result.err().map(|f| f.msg),
-                    time: SystemTime::now(),
+                let Some(queue) = queues.get(job.notifier) else {
+                    continue;
                 };
-                // At the very end nobody may listen any more: the
-                // remaining messages are still sent.
-                let _ = events.send(event);
+                for old in queue.push(job.message) {
+                    let error = Some("dropped (a newer reminder is waiting)".to_string());
+                    let _ = events.send(notified(&old, &notifiers[job.notifier].id, error));
+                }
+            }
+            for queue in &queues {
+                queue.close();
+            }
+            for worker in workers {
+                let _ = worker.join();
             }
         });
     match spawned {
@@ -535,6 +620,40 @@ pub fn spawn(
             eprintln!("error: cannot start the notifier thread: {e}");
             None
         }
+    }
+}
+
+/// The thread of one notifier: its messages one after the other.
+fn deliver(notifier: &Notifier, queue: &Queue, events: &Sender<Event>) {
+    let agent = new_agent();
+    let mut failing = false;
+    while let Some(message) = queue.pop() {
+        let mut result = notifier.target.send(&agent, &message);
+        // A reminder to a notifier that just failed gets one attempt:
+        // the next reminder comes anyway.
+        let retries = if failing && message.kind == Kind::Reminder {
+            &RETRY_DELAYS[..0]
+        } else {
+            &RETRY_DELAYS[..]
+        };
+        for delay in retries {
+            if result.as_ref().is_ok() || result.as_ref().is_err_and(|f| !f.retry) {
+                break;
+            }
+            // While kinomi stops, every message gets one attempt.
+            if !pause_unless_stopping(*delay) {
+                break;
+            }
+            result = notifier.target.send(&agent, &message);
+        }
+        failing = result.is_err();
+        // At the very end nobody may listen any more: the remaining
+        // messages are still sent.
+        let _ = events.send(notified(
+            &message,
+            &notifier.id,
+            result.err().map(|f| f.msg),
+        ));
     }
 }
 
@@ -692,6 +811,89 @@ pub mod tests {
         let thread = spawn(notifiers, job_rx, event_tx).unwrap();
         thread.join().unwrap();
         assert_eq!(sent.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn a_slow_notifier_does_not_hold_up_the_others() {
+        struct Slow;
+        impl Target for Slow {
+            fn send(&self, _: &ureq::Agent, _: &Message) -> Result<(), Failure> {
+                thread::sleep(Duration::from_secs(3));
+                Ok(())
+            }
+        }
+        struct Fast;
+        impl Target for Fast {
+            fn send(&self, _: &ureq::Agent, _: &Message) -> Result<(), Failure> {
+                Ok(())
+            }
+        }
+        let notifier = |id: &str, target: Box<dyn Target>| Notifier {
+            id: id.into(),
+            kind: Type::Webhook,
+            events: Kind::ALL.to_vec(),
+            target,
+        };
+        let notifiers = Arc::new(vec![
+            notifier("slow", Box::new(Slow)),
+            notifier("fast", Box::new(Fast)),
+        ]);
+        let (job_tx, job_rx) = mpsc::channel();
+        let (event_tx, event_rx) = mpsc::channel();
+        let _thread = spawn(notifiers, job_rx, event_tx).unwrap();
+        let start = std::time::Instant::now();
+        for notifier in [0, 1] {
+            job_tx
+                .send(Job {
+                    notifier,
+                    message: Arc::new(message(Kind::Down)),
+                })
+                .unwrap();
+        }
+        let first = event_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(
+            matches!(first, Event::Notified { ref notifier, error: None, .. } if notifier == "fast")
+        );
+        assert!(start.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_newer_reminder_replaces_a_waiting_one() {
+        let queue = Queue::default();
+        let reminder = |monitor: &str, down_for: i64| {
+            let mut m = message(Kind::Reminder);
+            m.monitor_id = monitor.into();
+            m.down_for = Some(down_for);
+            Arc::new(m)
+        };
+        assert!(queue.push(Arc::new(message(Kind::Down))).is_empty());
+        assert!(queue.push(reminder("a", 60)).is_empty());
+        assert!(queue.push(reminder("b", 60)).is_empty());
+        let dropped = queue.push(reminder("a", 120));
+        assert_eq!(dropped.len(), 1);
+        assert_eq!(dropped[0].down_for, Some(60));
+        queue.close();
+        let left: Vec<(Kind, String, Option<i64>)> = std::iter::from_fn(|| queue.pop())
+            .map(|m| (m.kind, m.monitor_id.clone(), m.down_for))
+            .collect();
+        assert_eq!(
+            left,
+            [
+                (Kind::Down, "blog".into(), None),
+                (Kind::Reminder, "b".into(), Some(60)),
+                (Kind::Reminder, "a".into(), Some(120)),
+            ]
+        );
+        // Full: the oldest reminder goes first, never a down.
+        let full = Queue::default();
+        full.push(Arc::new(message(Kind::Down)));
+        full.push(reminder("r", 1));
+        for i in 0..MAX_QUEUED - 2 {
+            full.push(reminder(&format!("m{i}"), 1));
+        }
+        let out = full.push(Arc::new(message(Kind::Up)));
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].monitor_id, "r");
     }
 
     #[test]

@@ -326,8 +326,9 @@ Description=Weekly uptime-kinomi self-update
 Documentation=https://github.com/uptime-kinomi/uptime-kinomi
 
 [Timer]
-OnCalendar=Mon *-*-* 04:00
-RandomizedDelaySec=2h
+OnCalendar=Mon *-*-* 00:00
+RandomizedDelaySec=1w
+FixedRandomDelay=true
 Persistent=true
 
 [Install]

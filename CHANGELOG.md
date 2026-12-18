@@ -30,12 +30,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Every notifier has its own queue: one that is slow or unreachable no
+  longer delays the messages of the others. A newer reminder replaces a
+  waiting one of the same monitor, and a reminder to a notifier that just
+  failed is tried once.
 - Notifications are not sent again after an answer that will not change
   (HTTP 4xx other than 408 and 429, e.g. a wrong token), nor after an
   e-mail whose end the mail server did not confirm (it may have arrived).
 - Messages still queued when kinomi stops (e.g. for an update) are sent
   before it ends, one attempt each, for up to 20 s. Before, they were
   lost, and a monitor that was DOWN after the restart never notified.
+- A `down` message that did not reach a notifier before a restart is sent
+  to it after the restart, if the monitor is still DOWN: with its first
+  result, or at once for a push monitor. State files keep which
+  notifiers delivered it (`down_delivered`); kinomi 1.5 and older rebuild
+  such a state file from the log.
 - http monitors follow only real redirects (301, 302, 303, 307, 308); a
   304 or 300 is rated like any other status. A relative `Location` is
   resolved as in RFC 3986 (queries, fragments, `../`).
@@ -44,7 +53,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   machine; a token with a line break is an error.
 - `check-config` lists monitors with their type aligned also for
   `command` and `system`.
-- Upgrade test: also reads the data written by 1.5.0.
+- The weekly update timer runs at a random point in the week that stays
+  the same for each machine, instead of Monday 04:00-06:00 for everyone.
+- Upgrade test: also reads the data written by 1.5.0, and the data of
+  every release from 0.2.0 on was made again with monitors that write
+  every kind of log line and state (WARN, FAIL/PENDING, MAINT, NOTIFY,
+  `cert_expires`, `last_error`), not only UP and DOWN.
 
 ### Fixed
 
@@ -88,6 +102,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Release builds (tags) do not use a cached `cross` binary, and
   `sign-release.sh` passes the GitHub token to curl in a file, not on
   its command line.
+- `sign-release.sh` always verifies the build attestations before
+  signing, without a GitHub login (with cosign): every binary must have
+  been built by the release workflow from the commit the tag has in the
+  maintainer's checkout, on a GitHub-hosted runner.
 
 ## [1.5.0] - 2026-12-11
 
