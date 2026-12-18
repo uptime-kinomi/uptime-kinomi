@@ -566,7 +566,7 @@ fn io_class(e: &std::io::Error) -> &'static str {
 /// A random `Message-ID` in the sender's domain.
 fn message_id(from: &str) -> String {
     let mut random = [0u8; 12];
-    let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut random);
+    let _ = aws_lc_rs::rand::SecureRandom::fill(&aws_lc_rs::rand::SystemRandom::new(), &mut random);
     let domain = from.rsplit_once('@').map_or("localhost", |(_, d)| d);
     let hex: String = random.iter().map(|b| format!("{b:02x}")).collect();
     format!("<{hex}@{domain}>")

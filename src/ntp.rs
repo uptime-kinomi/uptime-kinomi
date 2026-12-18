@@ -151,7 +151,7 @@ pub fn exchange(server: &str, port: u16, timeout: Duration) -> Result<Answer, &'
     let socket = UdpSocket::bind(bind).map_err(|_| "network unreachable")?;
     socket.connect(addr).map_err(|_| "network unreachable")?;
     let mut nonce = [0u8; 8];
-    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut nonce)
+    aws_lc_rs::rand::SecureRandom::fill(&aws_lc_rs::rand::SystemRandom::new(), &mut nonce)
         .map_err(|_| "no random numbers")?;
     let t1 = unix_us(SystemTime::now());
     socket

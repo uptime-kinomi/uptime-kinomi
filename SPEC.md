@@ -19,6 +19,31 @@ Keywords in this document: **MUST**, **SHOULD**, **MAY** as in RFC 2119.
   few, checked in CI (`cargo-deny`: licenses and advisories; duplicate
   versions are reported), and
   justified in `AGENTS.md`.
+- **Exception: one C library, for cryptography (since 1.7).** Everything
+  else is Rust. TLS (rustls) and kinomi's own hashing and random numbers
+  use **AWS-LC** (AWS's fork of BoringSSL, C and assembly) through the
+  `aws-lc-rs` crate, compiled from source by `aws-lc-sys` during the
+  build and linked statically, so the binaries stay self-contained
+  (§12). Why:
+  - **Post-quantum key exchange.** With AWS-LC, rustls offers the hybrid
+    X25519MLKEM768 (ML-KEM-768 with X25519) first, so recorded TLS
+    traffic of kinomi (passwords to mail servers, tokens to notification
+    services, Basic Auth to monitored sites) cannot be decrypted later
+    with a quantum computer. The pure-Rust alternative `ring`, used until
+    1.6, has no ML-KEM, and rustls has deprecated it for that reason.
+  - **No better option:** a pure-Rust ML-KEM (RustCrypto) is not
+    supported by rustls as a production provider, and wiring one in by
+    hand would be kinomi's own cryptography.
+  - **Cost:** a C compiler for the build (in the `cross` images and on
+    every Linux system with `gcc`), a larger binary (+0.3 MB on armv6,
+    +0.7 MB on x86_64), more CPU per handshake (about 55 ms on a Pi 1,
+    see the resource targets above), and C code that
+    `forbid(unsafe_code)` does not cover. AWS-LC is widely used (the
+    default provider of rustls and of the AWS SDKs), fuzzed upstream,
+    formally verified in parts, and its security advisories reach
+    `cargo-deny`.
+  - **Scope:** only this one library. Every other dependency stays pure
+    Rust; a second C library needs a change of this section.
 - Simple code structure: **one source file per monitor type** and **one source
   file per notification type**. Adding a type means one new file plus a few
   registry lines in `src/monitors/mod.rs` (see AGENTS.md).
@@ -69,6 +94,13 @@ pages and 100 badges, over 10 minutes:
 On the same Pi with 1.6 (66 monitors of all 12 types, 2 notifiers), on
 2026-12-18: 5.6 MB resident, 16 threads (since 1.6 one per notifier and
 one that hands them their messages), binary 3.9 MB.
+
+Post-quantum TLS with AWS-LC (since 1.7, §1), measured on the same Pi on
+2026-12-18 against 1.6 (ring), with 4 TLS checks every 10 s: about 55 ms
+more CPU time per TLS handshake (the ML-KEM key is made for every
+handshake, also when the server picks X25519), each check 25-45 ms
+slower, peak memory +0.5 MB, binary 4.2 MB (armv6; AWS-LC is built for
+size). Ten HTTPS monitors at one check a minute cost about 1 % more CPU.
 
 ---
 
@@ -2052,7 +2084,9 @@ notifications = ["phone"]    # default: [defaults] notifications
 4. Push endpoint: constant-time token check, rate limit, body never read,
    extra data ignored.
 5. No JavaScript, strict CSP, no external resources on pages.
-6. Inbound TLS by the proxy; outbound TLS verifies certificates by default.
+6. Inbound TLS by the proxy; outbound TLS verifies certificates by default
+   and prefers the post-quantum hybrid key exchange X25519MLKEM768 (since
+   1.7, with AWS-LC: the one C dependency, §1).
 7. Secrets via files with permission warnings; bcrypt-hashed passwords.
 8. Minimal, audited dependencies (`cargo-deny` for licenses/advisories in CI).
 9. Runs as an unprivileged user, no capabilities required (§10.6).
@@ -2088,8 +2122,10 @@ always points to the latest release.
 Raspberry Pi OS on the Pi 1), `arm64` and `amd64` are a later goal.
 
 Outbound TLS (HTTPS monitors, notifications, `self-update`) uses `rustls`
-with `ring` on every target, including ARMv6; CI's smoke test does a real
-TLS handshake under QEMU (`self-update --check`).
+with AWS-LC (`aws-lc-rs`, §1: the one C library, for post-quantum key
+exchange) on every target, including ARMv6; it is compiled with the C
+compiler of the `cross` image and linked statically. CI's smoke test does a
+real TLS handshake under QEMU (`self-update --check`).
 
 ### 12.1 Release signing
 

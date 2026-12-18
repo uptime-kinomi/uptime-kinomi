@@ -6,6 +6,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+- Post-quantum TLS: outgoing connections (http monitors, TLS of tcp and
+  mqtt monitors, every notifier, self-update) offer the hybrid key
+  exchange X25519MLKEM768 first, and fall back to X25519 for servers
+  without it. Recorded traffic, e.g. a mail password, cannot be
+  decrypted later with a quantum computer.
+- For that, the crypto library is AWS-LC (through `aws-lc-rs`) instead of
+  ring, which has no ML-KEM. It is kinomi's one C dependency, an explicit
+  exception (SPEC.md §1); building from source needs a C compiler.
+
 ### Changed
 
 - Updated dependencies: jiff 1.1 (its first stable major version; time

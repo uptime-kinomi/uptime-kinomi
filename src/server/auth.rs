@@ -221,7 +221,7 @@ pub fn htpasswd_line(user: &str, password: &[u8], salt: [u8; 16]) -> String {
 }
 
 fn sha256(data: &[u8]) -> [u8; 32] {
-    let digest = ring::digest::digest(&ring::digest::SHA256, data);
+    let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, data);
     let mut out = [0u8; 32];
     out.copy_from_slice(digest.as_ref());
     out

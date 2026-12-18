@@ -114,7 +114,9 @@ kinomi does ends up in plain log files, one per day:
 
 ## Security
 
-No `unsafe` code, strict input limits, fuzzed parsers, nothing fetched from
+No `unsafe` code, strict input limits, fuzzed parsers, post-quantum TLS
+(X25519MLKEM768, with AWS-LC: the one C library, see
+[SPEC.md](SPEC.md) §1), nothing fetched from
 monitored targets is ever shown or forwarded, strict CSP, no JavaScript, a
 hardened systemd unit, and no root. Releases are signed with offline
 [minisign](https://jedisct1.github.io/minisign/) keys, which `install.sh`

@@ -156,7 +156,10 @@ impl Check for PingCheck {
             Err(_) => return fail("no reply"),
         };
         let mut payload = [0u8; PAYLOAD];
-        let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut payload);
+        let _ = aws_lc_rs::rand::SecureRandom::fill(
+            &aws_lc_rs::rand::SystemRandom::new(),
+            &mut payload,
+        );
 
         let count = usize::from(self.count);
         let mut sent: [Option<Instant>; MAX_COUNT as usize] = [None; MAX_COUNT as usize];

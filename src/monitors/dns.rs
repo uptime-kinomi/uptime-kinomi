@@ -245,10 +245,10 @@ impl Check for DnsCheck {
 }
 
 fn query_id() -> u16 {
-    use ring::rand::SecureRandom;
+    use aws_lc_rs::rand::SecureRandom;
     let mut bytes = [0u8; 2];
     // A predictable ID only weakens spoofing protection; the check still works.
-    let _ = ring::rand::SystemRandom::new().fill(&mut bytes);
+    let _ = aws_lc_rs::rand::SystemRandom::new().fill(&mut bytes);
     u16::from_be_bytes(bytes)
 }
 

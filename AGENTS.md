@@ -133,16 +133,18 @@ Adding a notifier works the same way in `src/notifiers/`.
 Every new dependency needs a justification in the PR description: why it's
 needed, its size, its transitive dependencies, its `unsafe` usage, and whether
 it builds for ARMv6 musl. Prefer the standard library. Disable default
-features.
+features. Dependencies must be pure Rust, with one documented exception:
+AWS-LC for cryptography (SPEC.md §1). A dependency that compiles or links
+other C code needs a change of that section first.
 
 Dependencies in use:
 
 | Crate | Purpose |
 |---|---|
 | `serde`, `toml` ✅ | configuration (parsing only) and state files (written by hand) |
-| `ureq` with `rustls` (ring provider) and `webpki-roots` ✅ | outbound HTTP(S): http monitor, notifications, heartbeat, self-update; bundled Mozilla CA roots |
+| `ureq` with `rustls` (aws-lc-rs provider) and `webpki-roots` ✅ | outbound HTTP(S): http monitor, notifications, heartbeat, self-update; bundled Mozilla CA roots |
 | `rustls` ✅ | direct use, driven by hand with a deadline per read/write (`monitors/tls.rs`): the certificate expiry handshake, TLS of `tcp` and `mqtt` monitors and of the `smtp` notifier, TLS error classification |
-| `ring` ✅ | SHA-256 and random numbers (already pulled in by rustls) |
+| `aws-lc-rs` ✅ | **the one C dependency** (AWS-LC, built by `aws-lc-sys`): provider of rustls for post-quantum key exchange (X25519MLKEM768), and SHA-256 and random numbers; see SPEC.md §1 for why this exception exists. Do not add a second crypto library (e.g. `ring`) |
 | `httparse` ✅ | inbound HTTP request parsing |
 | `jiff` ✅ | time zones from the system tz database |
 | `bcrypt` ✅ | bcrypt core for htpasswd (without `alloc`; the htpasswd format is ours) |

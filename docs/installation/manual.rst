@@ -294,7 +294,9 @@ Building from source
 --------------------
 
 For a processor without a release binary, or to run your own changes,
-build kinomi with Rust (1.85 or newer, from https://rustup.rs):
+build kinomi with Rust (1.85 or newer, from https://rustup.rs) and a C
+compiler (``sudo apt install gcc``): the crypto library for post-quantum
+TLS, AWS-LC, is written in C and compiled along:
 
 .. code-block:: sh
 

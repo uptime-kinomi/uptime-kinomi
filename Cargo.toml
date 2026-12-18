@@ -14,16 +14,17 @@ categories = ["command-line-utilities", "network-programming"]
 # See AGENTS.md "Dependency policy" before adding any dependency.
 # Release signature verification for self-update (no dependencies).
 minisign-verify = "0.3"
-# SHA-256 for self-update. Already in the tree through rustls, so no extra crate.
-ring = { version = "0.17", default-features = false }
-# Outbound HTTPS: rustls + ring + bundled Mozilla root certificates, no gzip.
-# Kept on 3.5: from 3.6 on, ureq's "rustls" feature brings the aws-lc-rs
-# provider (a C library) instead of ring; moving on needs
-# "rustls-no-provider" and the ring provider set on every agent.
-ureq = { version = "~3.5", default-features = false, features = ["rustls"] }
+# Crypto: SHA-256 (self-update, Basic Auth cache) and random numbers, and
+# the provider of rustls. aws-lc (AWS's BoringSSL fork, C and assembly)
+# for post-quantum key exchange (X25519MLKEM768), which ring does not have.
+# Already in the tree through rustls, so no extra crate.
+aws-lc-rs = { version = "1", default-features = false, features = ["aws-lc-sys"] }
+# Outbound HTTPS: rustls with aws-lc-rs + bundled Mozilla root
+# certificates, no gzip.
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 # Direct use only for error classification and certificate checks; already
-# in the tree through ureq (same version, ring provider, no aws-lc).
-rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
+# in the tree through ureq (same version, aws-lc-rs provider).
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs", "tls12"] }
 # SIGTERM/SIGINT: flush the log before exiting (safe API, flag only).
 signal-hook = { version = "0.4", default-features = false }
 # Mozilla CA roots for the certificate expiry check (already used by ureq).
@@ -53,3 +54,8 @@ panic = "deny"
 lto = true
 codegen-units = 1
 strip = true
+
+# AWS-LC (C, the one non-Rust dependency, SPEC.md §1) built for size: its
+# fast paths are many times what kinomi's few handshakes need.
+[profile.release.package.aws-lc-sys]
+opt-level = "s"
