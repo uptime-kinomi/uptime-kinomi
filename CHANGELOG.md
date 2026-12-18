@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- Upgrade test: also reads the data written by 1.6.0.
+
 ## [1.6.0] - 2026-12-18
 
 Monitors for UDP services, MQTT brokers and topics, and the Pi itself
