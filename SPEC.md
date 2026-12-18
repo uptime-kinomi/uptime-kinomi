@@ -191,7 +191,7 @@ ntp_server = "pool.ntp.org"          # optional: check the system clock once aft
 alert_after = "15m"                  # required in [gaps]; at least 2m
 notifications = ["phone"]            # default: [defaults] notifications
 
-[commands]                           # since 1.2: programs that `command` monitors may run (§4.8)
+[commands]                           # since 1.2: programs that `command` monitors (§4.8) and notifiers (§5.3) may run
 allow = ["/usr/lib/nagios/plugins/"] # programs, or directories ending in "/"; default: none
 output_max_bytes = 65536             # limit of a kept output file (§4.8), 1 KiB-1 MiB
 
@@ -210,7 +210,7 @@ notifications = ["phone"]            # built-in default [] (none)
 
 ```toml
 config_version = 1
-type = "http"                 # http | tcp | dns | push | ping | command | domain | tag | ntp
+type = "http"                 # http | tcp | dns | push | ping | command | domain | tag | ntp | udp
 name = "My blog"              # display name, 1-100 characters (HTML-escaped on output)
 description = "..."           # optional, max 1000 characters, shown on private pages only
 interval = "60s"              # min "10s"; domain monitors: default "12h", min "1h" (§4.9)
@@ -624,8 +624,9 @@ args = ["-w", "20%", "-c", "10%", "-p", "/"]     # optional
 keep_output = false          # true: keep the output of the last run for download
 ```
 
-**Who may run what.** Today, writing a monitor file cannot run code. A
-`command` monitor can, so `kinomi.toml` decides which programs may be run:
+**Who may run what.** Writing other configuration files cannot run code.
+A `command` monitor can (and a `command` notifier, §5.3, since 1.6), so
+`kinomi.toml` decides which programs may be run:
 
 - `[commands] allow` lists programs, or directories (ending in `/`) whose
   programs may be run (only files directly in them, not in subdirectories).
@@ -904,9 +905,49 @@ offset_fail = "0s"        # default off; fail when the clock is further off
 
 - Compatibility: a new monitor type, a 1.x minor release (§16).
 
-### 4.12 Planned for later versions
+### 4.12 `udp` — UDP request and reply (since 1.6)
 
-- `mqtt`, `udp`, a local `system` monitor (free disk space, temperature)
+For services that speak UDP and answer a request: SNMP (printers,
+switches, NAS), STUN/TURN (e.g. coturn for Nextcloud Talk), game servers,
+or your own. kinomi sends one datagram and waits for a reply.
+
+```toml
+type = "udp"
+[udp]
+host = "192.168.1.20"     # IP or host name
+port = 161
+send_hex = "30 26 02 01 01 04 06 70 75 62 6c 69 63 a0 19 02 01 01 02 01 00 02 01 00 30 0e 30 0c 06 08 2b 06 01 02 01 01 03 00 05 00"
+                          # or send = "text": the request, 1-1024 bytes (required)
+expect_hex = "2b 06 01 02 01 01 03 00 43"
+                          # optional, or expect = "text": the reply must contain these bytes (1-256)
+```
+
+- `send` and `send_hex`, `expect` and `expect_hex` exclude each other.
+  `send`/`expect` are the UTF-8 bytes of the string (TOML escapes such as
+  `"\r\n"` and `"\u0000"` work); `*_hex` are pairs of hex digits,
+  optionally separated by spaces.
+- One connected socket per check to the first address of `host`, so only
+  datagrams from that address and port count, and an ICMP "port
+  unreachable" ends the check at once (`connection refused`).
+- UDP may lose packets: without a reply, the request is sent again after
+  1 s and after 2 more seconds (at most 3 times), all within `timeout`.
+  The first reply counts; the latency is the time since the last send.
+- **The reply is never parsed, stored or shown** (§11): kinomi only notes
+  that one came and, with `expect`, searches its first 4 KiB for the
+  bytes. Nothing is decoded, so there is no parser to fuzz.
+- Services that never answer (WireGuard to a stranger, syslog) cannot be
+  checked this way: no reply is `timeout`, not UP.
+
+| Result | `msg` |
+|---|---|
+| UP | `reply received` (without `expect`), `reply ok` (with `expect`) |
+| FAIL | `unexpected reply` (without the `expect` bytes), `timeout` (no reply), `connection refused` (the port is closed), `host not found`, `host unreachable`, `network unreachable` |
+
+- Compatibility: a new monitor type, a 1.x minor release (§16).
+
+### 4.13 Planned for later versions
+
+- `mqtt`, a local `system` monitor (free disk space, temperature)
   without an external program.
 
 ## 5. Notifications
@@ -922,9 +963,10 @@ offset_fail = "0s"        # default off; fail when the clock is further off
 
 No notifications during `MAINTENANCE`, except `up` from a push (§14.2). Notifications are never
 skipped by the queue (§6). They are sent one after the other by a dedicated
-thread, each request with a 15 s timeout (an `smtp` conversation: 30 s),
-with up to 3 attempts (retries after 5 s and 30 s; not after an e-mail that
-reached some of its recipients, §5.3). Every result is logged:
+thread, each request with a 15 s timeout (an `smtp` conversation: 30 s; a
+`command` notifier: its `timeout`), with up to 3 attempts (retries after
+5 s and 30 s; not after an e-mail that reached some of its recipients,
+§5.3). Every result is logged:
 
 ```
 2026-10-22T14:05:11Z event=NOTIFY monitor=blog notifier=phone kind=down ok=true
@@ -1067,7 +1109,51 @@ to = ["admin@example.org"]       # 1-20 addresses
   closed`, `TLS certificate expired`, ...); never the server's text.
 - Compatibility: a new notifier type, a 1.x minor release (§16).
 
-Planned later: `matrix`, `pushover`, `signal` (via signal-cli REST), `command`.
+```toml
+# notifications/script.toml: run a program (since 1.6)
+config_version = 1
+type = "command"
+[command]
+program = "scripts/notify.sh"    # absolute or relative to the config dir
+args = ["+491701234567"]         # optional, fixed (no placeholders)
+timeout = "15s"                  # default 15 s, 1 s to 60 s
+```
+
+- For any channel kinomi does not speak itself (Signal through
+  `signal-cli`, an SMS modem, a buzzer on a GPIO pin): kinomi runs the
+  program once per message.
+- **Allowed and run like a `command` monitor** (§4.8): only programs in
+  `[commands] allow` of `kinomi.toml`, from paths no other user can
+  change, never as root (all `check-config` errors); no shell, no `PATH`
+  lookup, at most 32 arguments, working directory `/`, own process group,
+  killed with everything it started at `timeout`, and when kinomi stops.
+  stdin, stdout and stderr are `/dev/null`: the output is never read.
+- **The message is in environment variables**, never in arguments (no
+  quoting problems, not visible in `ps`). The environment is cleared as
+  for monitors (`PATH`, `LC_ALL=C`, `HOME`), then:
+
+  | Variable | Value |
+  |---|---|
+  | `KINOMI_EVENT` | `down`, `up`, `warn`, `reminder`, `gap` |
+  | `KINOMI_MONITOR` | the monitor ID (not for `gap`) |
+  | `KINOMI_NAME` | the monitor's name (`gap`: `kinomi on {host}`) |
+  | `KINOMI_DETAIL` | kinomi's summary of the check, e.g. `HTTP 503` |
+  | `KINOMI_TIME` | UTC, RFC 3339 |
+  | `KINOMI_DOWN_FOR_S` | seconds down (`up`, `reminder`) or not running (`gap`); else not set |
+  | `KINOMI_TITLE` | the title of §5.1 |
+  | `KINOMI_TEXT` | the text of §5.1 |
+
+  The same fields as the `json` webhook, with the same rule: only
+  kinomi's own text, nothing from a monitored target.
+- Exit code 0: sent. Anything else is an error with the retries of §5.1
+  (`exit 1`, `killed by signal 9`, `timeout`, `cannot start program`): a
+  program that must not run twice for one message exits 0 once it has
+  delivered it.
+- Messages are sent one after the other (§5.1), so a slow program
+  delays the other notifiers: at most 60 s per attempt.
+- Compatibility: a new notifier type, a 1.x minor release (§16).
+
+Planned later: `matrix`, `pushover`, `signal` (via signal-cli REST).
 
 ---
 
@@ -1772,7 +1858,7 @@ notifications = ["phone"]    # default: [defaults] notifications
 7. Secrets via files with permission warnings; bcrypt-hashed passwords.
 8. Minimal, audited dependencies (`cargo-deny` for licenses/advisories in CI).
 9. Runs as an unprivileged user, no capabilities required (§10.6).
-   `command` monitors only run programs that `kinomi.toml` allows, from
+   `command` monitors and notifiers only run programs that `kinomi.toml` allows, from
    paths no other user can change, without a shell, with a cleared
    environment and a hard timeout for the whole process group (§4.8).
 10. Releases: checksums signed with offline minisign keys, verified by
@@ -1950,7 +2036,8 @@ enable the timer by default (`--no-auto-update`, `kinomi_auto_update: false`).
 | ✅ **v1.3** | `domain` (§4.9), `tag` (§4.10) |
 | ✅ **v1.4** | favicon with the page's state (§8.2), gap detection with an NTP clock check (§10.7, §10.1) |
 | ✅ **v1.5** | `smtp` notifier (e-mail, §5.3), STARTTLS for `tcp` (§4.4), `ntp` (§4.11) |
-| later | §4.12, `.deb` packages, uptime-kuma config importer |
+| **v1.6** | `udp` (§4.12), `command` notifier (§5.3) |
+| later | §4.13, notifiers `matrix`, `pushover`, `signal`, `.deb` packages, uptime-kuma config importer |
 
 ---
 

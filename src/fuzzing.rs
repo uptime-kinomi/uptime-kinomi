@@ -353,6 +353,7 @@ pub fn config(data: &[u8]) {
                 let ctx = notifiers::Context {
                     config_dir: config_dir(),
                     file_meta,
+                    commands: None,
                 };
                 let _ = notifiers::parse("n", t, &ctx, &mut problems.for_file(&file));
             }

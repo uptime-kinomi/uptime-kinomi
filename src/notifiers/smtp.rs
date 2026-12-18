@@ -768,6 +768,7 @@ mod tests {
         let ctx = Context {
             config_dir: dir.path(),
             file_meta: &meta,
+            commands: None,
         };
         let parsed: SmtpFile = match toml::from_str(table) {
             Ok(p) => p,

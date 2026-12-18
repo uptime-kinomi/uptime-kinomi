@@ -92,6 +92,8 @@ single programs where you can:
   are accepted;
 * command monitors when kinomi runs as root.
 
+The same list and rules apply to :doc:`/notifications/command`.
+
 Disk space, load and more: the monitoring plugins
 -------------------------------------------------
 

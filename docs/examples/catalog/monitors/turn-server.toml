@@ -1,0 +1,16 @@
+# Does the STUN/TURN server answer (e.g. coturn for Nextcloud Talk or a
+# video-call service)? Sends a STUN "binding request".
+config_version = 1
+type = "udp"
+name = "TURN server"
+interval = "2m"
+timeout = "5s"
+
+[udp]
+host = "turn.example.org"
+port = 3478
+# Binding request: type, length, magic cookie, 12-byte transaction ID
+# ("kinomi-check").
+send_hex = "0001 0000 2112a442 6b696e6f6d692d636865636b"
+# A server's answer repeats the magic cookie and the transaction ID.
+expect_hex = "2112a442 6b696e6f6d692d636865636b"

@@ -2,7 +2,8 @@ Notifications
 =============
 
 A *notifier* is a channel kinomi sends messages to: an app on your phone,
-a chat, e-mail, or any program that accepts a web request. Each notifier is one file
+a chat, e-mail, any program that accepts a web request, or a program on
+the Pi. Each notifier is one file
 in ``notifications/``; the file name is its ID. Monitors list the notifiers
 they use:
 
@@ -47,6 +48,9 @@ Which one should I use?
    * - Webhook (JSON)
      - Home Assistant, Node-RED, n8n, your own script.
      - :doc:`webhook`
+   * - Your own program
+     - Anything else: Signal (``signal-cli``), SMS, a lamp.
+     - :doc:`command`
 
 .. toctree::
    :maxdepth: 1
@@ -56,6 +60,7 @@ Which one should I use?
    telegram
    smtp
    webhook
+   command
 
 What you get notified about
 ---------------------------
@@ -94,7 +99,7 @@ To receive only some events on a channel, list them in the notifier file:
 
 .. code-block:: toml
 
-   events = ["down", "up"]        # default: all four
+   events = ["down", "up"]        # default: all five
 
 For example: everything to your phone, but only ``down`` and ``up`` to the
 family chat.
@@ -131,6 +136,8 @@ says why:
      - The service is not reachable from the Pi.
    * - ``TLS certificate ...``
      - A certificate problem of the service.
+   * - ``exit 1``
+     - A ``command`` notifier's program failed (:doc:`command`).
 
 To find all failed notifications:
 
@@ -151,7 +158,7 @@ Common keys
 .. code-block:: toml
 
    config_version = 1
-   type = "ntfy"                  # ntfy | gotify | telegram | smtp | webhook
+   type = "ntfy"                  # ntfy | gotify | telegram | smtp | webhook | command
    events = ["down", "up", "warn", "reminder", "gap"]
 
 Then the section of the type (``[ntfy]``, ``[gotify]``, ...), described on

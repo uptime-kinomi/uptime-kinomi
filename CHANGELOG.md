@@ -6,6 +6,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- `udp` monitors: send a request (`send` or `send_hex`) and wait for a
+  reply, optionally with `expect` bytes in it; for SNMP, STUN/TURN, game
+  servers and the like. Lost requests are sent again within `timeout`; a
+  closed port fails at once. The reply is never parsed or shown.
+- `command` notifier: runs an allowed program for each message, with the
+  message in `KINOMI_*` environment variables, under the same rules as
+  `command` monitors (`[commands] allow`, no shell, cleared environment,
+  process group killed at `timeout`). For channels kinomi does not speak
+  itself, such as Signal through `signal-cli`.
+
 ### Changed
 
 - Upgrade test: also reads the data written by 1.5.0.

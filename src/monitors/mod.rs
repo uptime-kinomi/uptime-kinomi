@@ -17,6 +17,7 @@ pub mod starttls;
 pub mod tag;
 pub mod tcp;
 pub mod tls;
+pub mod udp;
 
 use std::fs::Metadata;
 use std::net::{IpAddr, SocketAddr, ToSocketAddrs};
@@ -149,6 +150,7 @@ pub enum Kind {
     Domain,
     Tag,
     Ntp,
+    Udp,
 }
 
 impl Kind {
@@ -163,6 +165,7 @@ impl Kind {
             Kind::Domain => "domain",
             Kind::Tag => "tag",
             Kind::Ntp => "ntp",
+            Kind::Udp => "udp",
         }
     }
 }
@@ -192,6 +195,7 @@ struct MonitorFile {
     domain: Option<domain::DomainFile>,
     tag: Option<tag::TagFile>,
     ntp: Option<ntp::NtpFile>,
+    udp: Option<udp::UdpFile>,
 }
 
 /// Context for building a monitor from its file.
@@ -299,6 +303,7 @@ pub fn parse(id: &str, text: &str, ctx: &Context, p: &mut FileProblems) -> Optio
         (Kind::Domain, raw.domain.is_some()),
         (Kind::Tag, raw.tag.is_some()),
         (Kind::Ntp, raw.ntp.is_some()),
+        (Kind::Udp, raw.udp.is_some()),
     ];
     for (kind, present) in tables {
         if present && kind != raw.kind {
@@ -337,6 +342,7 @@ pub fn parse(id: &str, text: &str, ctx: &Context, p: &mut FileProblems) -> Optio
                     command: raw.command,
                     domain: raw.domain,
                     ntp: raw.ntp,
+                    udp: raw.udp,
                 },
                 timeout,
                 ctx,
@@ -376,6 +382,7 @@ struct Tables {
     command: Option<command::CommandFile>,
     domain: Option<domain::DomainFile>,
     ntp: Option<ntp::NtpFile>,
+    udp: Option<udp::UdpFile>,
 }
 
 fn build_check(
@@ -421,6 +428,10 @@ fn build_check(
         },
         Kind::Ntp => match tables.ntp {
             Some(file) => ntp::build(file, timeout.0, p).map(|c| Box::new(c) as Box<dyn Check>),
+            None => missing(p),
+        },
+        Kind::Udp => match tables.udp {
+            Some(file) => udp::build(file, timeout.0, p).map(|c| Box::new(c) as Box<dyn Check>),
             None => missing(p),
         },
         // Handled by the caller.

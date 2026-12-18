@@ -92,8 +92,9 @@ rest are the defaults:
        monitors (:ref:`common-keys`).
    * - ``[commands] allow``
      - ``[]`` (nothing)
-     - Programs, or directories ending in ``/``, that command monitors may
-       run (:doc:`/monitors/command`).
+     - Programs, or directories ending in ``/``, that command monitors and
+       notifiers may run (:doc:`/monitors/command`,
+       :doc:`/notifications/command`).
    * - ``[commands] output_max_bytes``
      - ``65536``
      - Limit of a kept output file (1 KiB-1 MiB).
@@ -108,13 +109,13 @@ Other files
    * - Directory
      - Keys explained in
    * - ``monitors/``
-     - :ref:`common-keys`, :doc:`/monitors/http`, :doc:`/monitors/tcp`,
+     - :ref:`common-keys`, :doc:`/monitors/http`, :doc:`/monitors/tcp`, :doc:`/monitors/udp`,
        :doc:`/monitors/ping`, :doc:`/monitors/dns`, :doc:`/monitors/ntp`, :doc:`/monitors/push`,
        :doc:`/monitors/command`, :doc:`/monitors/domain`, :doc:`/monitors/tag`
    * - ``notifications/``
      - :doc:`/notifications/index`, :doc:`/notifications/ntfy`,
        :doc:`/notifications/gotify`, :doc:`/notifications/telegram`, :doc:`/notifications/smtp`,
-       :doc:`/notifications/webhook`
+       :doc:`/notifications/webhook`, :doc:`/notifications/command`
    * - ``pages/``
      - :doc:`/guides/status-pages`
    * - ``incidents/``, ``maintenance/``

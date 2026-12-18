@@ -25,6 +25,7 @@ pub mod monitors;
 pub mod notifiers;
 pub mod ntp;
 pub mod paths;
+pub mod program;
 pub mod render;
 pub mod run;
 pub mod scheduler;

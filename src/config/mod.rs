@@ -238,6 +238,7 @@ pub fn load(dir: &Path, env: paths::EnvFn, runtime: Option<&Path>) -> (Option<Co
                 let ctx = notifiers::Context {
                     config_dir: dir,
                     file_meta: &meta,
+                    commands: global.as_ref().map(|g| &g.commands),
                 };
                 let mut p = problems.for_file(&path);
                 if let Some(n) = notifiers::parse(&id, &text, &ctx, &mut p) {

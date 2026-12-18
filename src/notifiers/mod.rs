@@ -9,6 +9,7 @@
 //! configuration) and kinomi's own check summary, never data received from a
 //! monitored target.
 
+pub mod command;
 pub mod gotify;
 pub mod ntfy;
 pub mod smtp;
@@ -175,6 +176,7 @@ pub enum Type {
     Gotify,
     Telegram,
     Smtp,
+    Command,
 }
 
 impl Type {
@@ -185,6 +187,7 @@ impl Type {
             Type::Gotify => "gotify",
             Type::Telegram => "telegram",
             Type::Smtp => "smtp",
+            Type::Command => "command",
         }
     }
 }
@@ -201,12 +204,15 @@ struct NotifierFile {
     gotify: Option<gotify::GotifyFile>,
     telegram: Option<telegram::TelegramFile>,
     smtp: Option<smtp::SmtpFile>,
+    command: Option<command::CommandFile>,
 }
 
 /// Context for building a notifier from its file.
 pub struct Context<'a> {
     pub config_dir: &'a Path,
     pub file_meta: &'a Metadata,
+    /// `[commands]` of kinomi.toml, if it was read.
+    pub commands: Option<&'a crate::config::global::Commands>,
 }
 
 impl Context<'_> {
@@ -261,6 +267,7 @@ pub fn parse(id: &str, text: &str, ctx: &Context, p: &mut FileProblems) -> Optio
         (Type::Gotify, raw.gotify.is_some()),
         (Type::Telegram, raw.telegram.is_some()),
         (Type::Smtp, raw.smtp.is_some()),
+        (Type::Command, raw.command.is_some()),
     ];
     for (kind, present) in tables {
         if present && kind != raw.kind {
@@ -313,6 +320,10 @@ fn build_target(raw: NotifierFile, ctx: &Context, p: &mut FileProblems) -> Optio
         },
         Type::Smtp => match raw.smtp {
             Some(f) => boxed(smtp::build(f, ctx, p)),
+            None => missing(p),
+        },
+        Type::Command => match raw.command {
+            Some(f) => boxed(command::build(f, ctx, p)),
             None => missing(p),
         },
     }
@@ -550,6 +561,7 @@ pub mod tests {
         let ctx = Context {
             config_dir: dir.path(),
             file_meta: &meta,
+            commands: None,
         };
         let mut problems = crate::config::Problems::default();
         let n = parse("n", text, &ctx, &mut problems.for_file(&file));

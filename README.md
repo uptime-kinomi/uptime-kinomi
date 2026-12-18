@@ -20,8 +20,8 @@ see [compatibility and updates](https://kinomi.readthedocs.io/en/stable/referenc
 
 - 🌐 **Watches websites and servers:** HTTP(S) status codes, keywords,
   values in JSON answers, response time, TCP ports (also with TLS or
-  STARTTLS), ping, DNS records, time servers, and
-  anything a script or Nagios plugin can test.
+  STARTTLS), UDP services such as SNMP, ping, DNS records, time servers,
+  and anything a script or Nagios plugin can test.
 - 🔒 **Warns before your certificate or your domain expires** (web
   servers, ports with TLS such as IMAPS, domain registrations via RDAP).
 - 🧩 **Sums up:** one monitor for all monitors with a tag, e.g. "the shop"
@@ -31,7 +31,8 @@ see [compatibility and updates](https://kinomi.readthedocs.io/en/stable/referenc
 - 📡 **Tells you whether "the internet is down" or just the Wi-Fi**, on a
   public status page the whole family can open.
 - 🔔 **Sends alerts** by e-mail, to ntfy, Gotify, Telegram, Discord,
-  Slack, Mattermost, or any webhook.
+  Slack, Mattermost, any webhook, or your own script (e.g. Signal with
+  `signal-cli`).
 - 📄 **Status pages**, public or private (password), with heartbeat bars,
   uptime, incidents, maintenance windows, badges, an Atom feed and
   `status.json`.

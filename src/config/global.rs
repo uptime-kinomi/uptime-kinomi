@@ -41,7 +41,8 @@ pub struct Gaps {
     pub notifications: Vec<String>,
 }
 
-/// `[commands]`: what `command` monitors may run (SPEC.md §4.8).
+/// `[commands]`: what `command` monitors and notifiers may run (SPEC.md
+/// §4.8, §5.3).
 #[derive(Debug, Default)]
 pub struct Commands {
     /// Programs and directories, resolved to real paths.

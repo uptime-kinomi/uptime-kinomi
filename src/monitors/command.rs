@@ -1,36 +1,29 @@
 //! `command` monitor: run a local program and use its exit code, following
-//! the Nagios plugin convention (SPEC.md §4.8). Only programs allowed in
-//! `kinomi.toml` run, without a shell, with a cleared environment, in their
-//! own process group. The output is not read unless `keep_output` is set;
-//! then it is copied unparsed into a file that is only offered as a download.
+//! the Nagios plugin convention (SPEC.md §4.8). How programs are allowed
+//! and run is in `src/program.rs`. The output is not read unless
+//! `keep_output` is set; then it is copied unparsed into a file that is
+//! only offered as a download.
 
 use std::fs::{self, DirBuilder, File};
 use std::io::Read;
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
-use std::os::unix::process::{CommandExt, ExitStatusExt};
+use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use rustix::pipe::PipeFlags;
-use rustix::process::{Pid, Signal, WaitId, WaitIdOptions};
 use serde::Deserialize;
 
 use super::{Check, CheckResult, Context};
 use crate::clock;
 use crate::config::FileProblems;
-use crate::config::global::{Allowed, lexical_path};
-use crate::paths;
+use crate::program::{self, POLL, Program};
 use crate::storage::statefile::{Durability, write_atomic};
 
-const MAX_ARGS: usize = 32;
-const MAX_ARG_BYTES: usize = 1024;
-const PATH: &str = "/usr/local/bin:/usr/bin:/bin";
-/// How often a running program is looked at.
-const POLL: Duration = Duration::from_millis(20);
 /// How long the end of the output may take after the program ended.
 const OUTPUT_GRACE: Duration = Duration::from_secs(1);
 /// Below `output_dir`; not a valid page ID, so never a page.
@@ -46,12 +39,7 @@ pub struct CommandFile {
 }
 
 pub struct CommandCheck {
-    /// The resolved file that runs ...
-    program: PathBuf,
-    /// ... and the name it is called by (argv[0]), as written.
-    name: PathBuf,
-    args: Vec<String>,
-    home: Option<String>,
+    program: Program,
     timeout: Duration,
     output: Option<Output>,
 }
@@ -69,170 +57,35 @@ pub fn build(
     ctx: &Context,
     p: &mut FileProblems,
 ) -> Option<CommandCheck> {
-    let Some(commands) = ctx.commands.filter(|c| !c.allow.is_empty()) else {
-        p.error(
-            "command monitors need [commands] allow in kinomi.toml, listing the programs they may run",
-        );
-        return None;
-    };
-    if paths::running_as_root() {
-        p.error("command monitors are not run as root; run kinomi as an ordinary user");
-    }
-    let Some(written) = lexical_path(ctx.config_dir, &file.program) else {
-        p.error("command.program must not contain ..");
-        return None;
-    };
-    let program = match fs::canonicalize(&written) {
-        Ok(real) => real,
-        Err(_) => {
-            p.error(format!(
-                "command.program {} does not exist",
-                written.display()
-            ));
-            return None;
-        }
-    };
-    // Both the path as written and the file it resolves to must be
-    // allowed: a symlink in an allowed directory cannot lead to a shell,
-    // and a symlink to a multi-call program (busybox) keeps its name.
-    let matches = |path: &Path, of: fn(&Allowed) -> &Path| {
-        commands.allow.iter().any(|a| {
-            if a.dir {
-                path.parent() == Some(of(a))
-            } else {
-                path == of(a)
-            }
-        })
-    };
-    if !matches(&written, |a| &a.written) || !matches(&program, |a| &a.real) {
-        p.error(format!(
-            "command.program {} is not allowed by [commands] allow in kinomi.toml",
-            written.display()
-        ));
-    }
-    match fs::metadata(&program) {
-        Ok(meta) if meta.is_file() && meta.permissions().mode() & 0o111 != 0 => {}
-        _ => p.error(format!(
-            "command.program {} is not an executable file",
-            program.display()
-        )),
-    }
-    // The symlinks on the way count too: whoever can change them decides
-    // what runs.
-    if let Some(unsafe_path) = writable_by_others(&written).or_else(|| writable_by_others(&program))
-    {
-        p.error(format!(
-            "command.program: {} can be changed by other users (owner must be root or you, \
-             not writable by group or others, except your own private group)",
-            unsafe_path.display()
-        ));
-    }
-    if file.args.len() > MAX_ARGS {
-        p.error(format!("command.args: at most {MAX_ARGS} arguments"));
-    }
-    if file
-        .args
-        .iter()
-        .any(|a| a.len() > MAX_ARG_BYTES || a.contains('\0'))
-    {
-        p.error(format!(
-            "command.args: each argument at most {MAX_ARG_BYTES} bytes, without NUL"
-        ));
-    }
+    let program = program::build(
+        "command monitors",
+        &file.program,
+        file.args,
+        ctx.commands,
+        ctx.config_dir,
+        p,
+    )?;
     let output = file.keep_output.unwrap_or(false).then(|| Output {
         file: ctx
             .output_dir
             .unwrap_or(Path::new("/nonexistent"))
             .join(OUTPUT_DIR)
             .join(format!("{id}.txt")),
-        max_bytes: commands.output_max_bytes,
+        max_bytes: ctx.commands.map_or(65536, |c| c.output_max_bytes),
     });
     Some(CommandCheck {
         program,
-        name: written,
-        args: file.args,
-        home: std::env::var("HOME").ok(),
         timeout,
         output,
     })
 }
 
-/// The first of `path` and its parent directories that another user could
-/// change: owned by someone other than root or us, writable by others, or
-/// writable by a group that has other members (like OpenSSH's StrictModes,
-/// with Debian's exception for user private groups).
-fn writable_by_others(path: &Path) -> Option<PathBuf> {
-    let uid = paths::current_uid();
-    let own_group = (|| {
-        let passwd = fs::read_to_string("/etc/passwd").ok()?;
-        let group = fs::read_to_string("/etc/group").ok()?;
-        private_group(uid, &passwd, &group)
-    })();
-    path.ancestors().find_map(|p| match fs::metadata(p) {
-        Ok(meta) => {
-            let owner_ok = meta.uid() == 0 || meta.uid() == uid;
-            let group_ok = meta.mode() & 0o020 == 0 || Some(meta.gid()) == own_group;
-            (!owner_ok || !group_ok || meta.mode() & 0o002 != 0).then(|| p.to_path_buf())
-        }
-        Err(_) => Some(p.to_path_buf()),
-    })
-}
-
-/// The primary group of user `uid` if no one else is in it: no other user
-/// has it as primary group (`passwd`) and it lists no other members
-/// (`group`). Debian and Raspberry Pi OS create such a group for every user
-/// and make new files group-writable (umask 002); write permission for
-/// that group gives no one else access. Only the local files count: a
-/// group from another source (LDAP) is never treated as private.
-fn private_group(uid: u32, passwd: &str, group: &str) -> Option<u32> {
-    let users: Vec<(&str, u32, u32)> = passwd
-        .lines()
-        .filter_map(|line| {
-            let mut f = line.split(':');
-            let name = f.next()?;
-            let uid = f.nth(1)?.parse().ok()?;
-            let gid = f.next()?.parse().ok()?;
-            Some((name, uid, gid))
-        })
-        .collect();
-    let &(name, _, gid) = users.iter().find(|u| u.1 == uid)?;
-    if users.iter().any(|u| u.2 == gid && u.0 != name) {
-        return None;
-    }
-    let mut entries = group.lines().filter_map(|line| {
-        let mut f = line.split(':');
-        let _name = f.next()?;
-        let g: u32 = f.nth(1)?.parse().ok()?;
-        Some((g, f.next()?))
-    });
-    let (_, members) = entries.find(|e| e.0 == gid)?;
-    members
-        .split(',')
-        .all(|m| m.is_empty() || m == name)
-        .then_some(gid)
-}
-
 impl Check for CommandCheck {
     fn check(&self) -> CheckResult {
         let start = Instant::now();
-        let mut command = Command::new(&self.program);
-        command
-            .arg0(&self.name)
-            .args(&self.args)
-            .env_clear()
-            .env("PATH", PATH)
-            .env("LC_ALL", "C")
-            .current_dir("/")
-            .stdin(Stdio::null())
-            .process_group(0);
-        if let Some(home) = &self.home {
-            command.env("HOME", home);
-        }
+        let mut command = self.program.command();
         let reader = match &self.output {
-            None => {
-                command.stdout(Stdio::null()).stderr(Stdio::null());
-                None
-            }
+            None => None,
             Some(output) => match pipe_into(&mut command, output.max_bytes) {
                 Some(reader) => Some(reader),
                 None => return CheckResult::fail(Some(start.elapsed()), "cannot start program"),
@@ -246,7 +99,7 @@ impl Check for CommandCheck {
             Ok(child) => child,
             Err(_) => return CheckResult::fail(Some(start.elapsed()), "cannot start program"),
         };
-        let finished = wait(child, self.timeout);
+        let finished = program::wait(child, self.timeout);
         let elapsed = start.elapsed();
         let result = match finished {
             None => CheckResult::fail(Some(elapsed), "timeout"),
@@ -279,7 +132,7 @@ impl Check for CommandCheck {
     }
 
     fn target(&self) -> String {
-        self.name.display().to_string()
+        self.program.name.display().to_string()
     }
 
     fn output_file(&self) -> Option<&Path> {
@@ -339,85 +192,6 @@ fn pipe_into(command: &mut Command, max: u64) -> Option<(Reader, Arc<AtomicBool>
 
 type Reader = thread::JoinHandle<(Vec<u8>, bool)>;
 
-/// Process groups of the programs running now, killed when kinomi stops.
-static RUNNING: Mutex<Vec<i32>> = Mutex::new(Vec::new());
-
-/// Kill every program that is still running (at shutdown): they are in
-/// their own process groups, so they would not get kinomi's signal.
-pub fn kill_running() {
-    let running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
-    for pid in running.iter().filter_map(|p| Pid::from_raw(*p)) {
-        let _ = rustix::process::kill_process_group(pid, Signal::KILL);
-    }
-}
-
-/// Wait for the program until `timeout`. Whatever is left of its process
-/// group is killed afterwards, and at the timeout the program and its whole
-/// group are. Both are killed before the program is reaped, so its ID
-/// cannot have been reused by then. `None`: timed out (or the program
-/// could not be stopped; it is then reaped in the background).
-fn wait(mut child: Child, timeout: Duration) -> Option<std::process::ExitStatus> {
-    let start = Instant::now();
-    let pid = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
-    let raw = pid.map(Pid::as_raw_pid);
-    if let Some(raw) = raw {
-        RUNNING.lock().unwrap_or_else(|e| e.into_inner()).push(raw);
-    }
-    let exited = |pid: Option<Pid>| match pid {
-        // Exited (a zombie, still holding its ID), without reaping it.
-        Some(pid) => rustix::process::waitid(
-            WaitId::Pid(pid),
-            WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
-        )
-        .map(|s| s.is_some())
-        .unwrap_or(true),
-        None => true,
-    };
-    let in_time = loop {
-        if exited(pid) {
-            break true;
-        }
-        let left = timeout.saturating_sub(start.elapsed());
-        if left.is_zero() {
-            break false;
-        }
-        thread::sleep(left.min(POLL));
-    };
-    if let Some(pid) = pid {
-        let _ = rustix::process::kill_process_group(pid, Signal::KILL);
-    }
-    let mut reapable = in_time;
-    if !in_time {
-        // Also by PID: it may have moved to another process group.
-        let _ = child.kill();
-        let grace = Instant::now();
-        while !reapable && grace.elapsed() < OUTPUT_GRACE {
-            reapable = exited(pid);
-            if !reapable {
-                thread::sleep(POLL);
-            }
-        }
-    }
-    if let Some(raw) = raw {
-        RUNNING
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|p| *p != raw);
-    }
-    if !reapable {
-        // Could not be killed (e.g. it changed its user): never block the
-        // worker; reap it whenever it ends.
-        let _ = thread::Builder::new()
-            .name("command-reaper".into())
-            .spawn(move || {
-                let _ = child.wait();
-            });
-        return None;
-    }
-    let status = child.wait().ok();
-    if in_time { status } else { None }
-}
-
 fn save_output(
     output: &Output,
     mut bytes: Vec<u8>,
@@ -468,14 +242,18 @@ pub fn remove_stale_outputs(output_dir: &Path, keep: &[&Path]) {
 mod tests {
     use super::*;
     use crate::monitors::Status;
+    use crate::paths;
     use crate::testutil::TestDir;
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
 
     fn run(script: &str, timeout_ms: u64, output: Option<&Path>) -> CheckResult {
         CommandCheck {
-            program: "/bin/sh".into(),
-            name: "/bin/sh".into(),
-            args: vec!["-c".into(), script.into()],
-            home: None,
+            program: Program {
+                program: "/bin/sh".into(),
+                name: "/bin/sh".into(),
+                args: vec!["-c".into(), script.into()],
+                home: None,
+            },
             timeout: Duration::from_millis(timeout_ms),
             output: output.map(|f| Output {
                 file: f.to_path_buf(),
@@ -509,13 +287,15 @@ mod tests {
         let dir = TestDir::new("command-arg0");
         let out = dir.path().join("arg0.txt");
         let check = CommandCheck {
-            program: "/bin/sh".into(),
-            name: "/opt/checks/check_x".into(),
-            args: vec![
-                "-c".into(),
-                "tr '\\0' '\\n' < /proc/$$/cmdline | head -n 1".into(),
-            ],
-            home: None,
+            program: Program {
+                program: "/bin/sh".into(),
+                name: "/opt/checks/check_x".into(),
+                args: vec![
+                    "-c".into(),
+                    "tr '\\0' '\\n' < /proc/$$/cmdline | head -n 1".into(),
+                ],
+                home: None,
+            },
             timeout: Duration::from_secs(5),
             output: Some(Output {
                 file: out.clone(),
@@ -758,7 +538,7 @@ mod tests {
             &format!("[commands]\nallow = [\"{}/\"]\n", dir.path().display()),
             &format!("program = \"{}\"", script.display()),
         );
-        if writable_by_others(dir.path()).is_some() {
+        if program::writable_by_others(dir.path()).is_some() {
             assert!(
                 errors
                     .iter()
@@ -766,58 +546,5 @@ mod tests {
                 "{errors:?}"
             );
         }
-    }
-
-    #[test]
-    fn writable_paths_are_refused() {
-        let dir = TestDir::new("command-perms");
-        let script = dir.path().join("check.sh");
-        fs::write(&script, "#!/bin/sh\nexit 0\n").unwrap();
-        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
-        // Only if the test directory itself is safe (not below /tmp).
-        if writable_by_others(dir.path()).is_none() {
-            assert_eq!(writable_by_others(&script), None);
-            fs::set_permissions(&script, fs::Permissions::from_mode(0o757)).unwrap();
-            assert_eq!(writable_by_others(&script), Some(script.clone()));
-            // Group-writable only with the user's private group.
-            fs::set_permissions(&script, fs::Permissions::from_mode(0o775)).unwrap();
-            let own_group = private_group(
-                paths::current_uid(),
-                &fs::read_to_string("/etc/passwd").unwrap(),
-                &fs::read_to_string("/etc/group").unwrap(),
-            );
-            let expected =
-                (Some(fs::metadata(&script).unwrap().gid()) != own_group).then(|| script.clone());
-            assert_eq!(writable_by_others(&script), expected);
-        }
-        assert_eq!(
-            writable_by_others(Path::new("/tmp/x")),
-            Some(PathBuf::from("/tmp/x"))
-        );
-        assert_eq!(writable_by_others(Path::new("/bin/sh")), None);
-    }
-
-    #[test]
-    fn private_groups_may_write() {
-        let passwd = "root:x:0:0::/root:/bin/sh\n\
-                      kinomi:x:1000:1000::/home/kinomi:/bin/bash\n\
-                      anna:x:1001:100::/home/anna:/bin/bash\n\
-                      bob:x:1002:100::/home/bob:/bin/bash\n\
-                      carl:x:1003:1003::/home/carl:/bin/bash\n\
-                      dora:x:1004:1004::/home/dora:/bin/bash\n";
-        let group = "root:x:0:\n\
-                     users:x:100:\n\
-                     kinomi:x:1000:\n\
-                     carl:x:1003:carl\n\
-                     dora:x:1004:dora,kinomi\n";
-        // Debian's user private group, also when it lists the user itself.
-        assert_eq!(private_group(1000, passwd, group), Some(1000));
-        assert_eq!(private_group(1003, passwd, group), Some(1003));
-        // Shared as primary group, or with another member.
-        assert_eq!(private_group(1001, passwd, group), None);
-        assert_eq!(private_group(1004, passwd, group), None);
-        // Unknown user, or a group missing from /etc/group (e.g. LDAP).
-        assert_eq!(private_group(4242, passwd, group), None);
-        assert_eq!(private_group(1000, passwd, "users:x:100:\n"), None);
     }
 }
