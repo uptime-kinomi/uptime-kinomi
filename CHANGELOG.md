@@ -6,6 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-18
+
+Monitors for UDP services, MQTT brokers and topics, and the Pi itself
+(disk, memory, temperature, load); notifications to Matrix, Signal and
+any program. Every notifier now has its own queue, a `down` that did not
+get through before a restart is sent afterwards, and a full review fixed
+a number of older bugs (see below). No new dependency. Existing
+configurations work unchanged.
+
 ### Added
 
 - `udp` monitors: send a request (`send` or `send_hex`) and wait for a
@@ -788,7 +797,8 @@ signing and self-update chain.
   (needs only curl and minisign) verifies, signs and publishes it on the
   maintainer's machine.
 
-[Unreleased]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.2.0...v1.3.0
