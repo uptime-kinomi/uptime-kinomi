@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - For that, the crypto library is AWS-LC (through `aws-lc-rs`) instead of
   ring, which has no ML-KEM. It is kinomi's one C dependency, an explicit
   exception (SPEC.md §1); building from source needs a C compiler.
+- Post-quantum release signatures: every release's `SHA256SUMS` is also
+  signed with an SLH-DSA key (Minisign 2, `SHA256SUMS.minisig2`), and
+  `self-update` installs a release only if both signatures, Ed25519 and
+  SLH-DSA, are valid and name the same version. The earlier releases got
+  this signature too, so downgrades work as before. `install.sh` and the
+  Ansible roles check it with minisign 2 or OpenSSL 3.5 where available.
+  `sign-release.sh` signs with both keys (needs minisign 2) and adds the
+  second signature to older releases (`--add-pq`).
 
 ### Changed
 

@@ -118,9 +118,10 @@ No `unsafe` code, strict input limits, fuzzed parsers, post-quantum TLS
 (X25519MLKEM768, with AWS-LC: the one C library, see
 [SPEC.md](SPEC.md) §1), nothing fetched from
 monitored targets is ever shown or forwarded, strict CSP, no JavaScript, a
-hardened systemd unit, and no root. Releases are signed with offline
-[minisign](https://jedisct1.github.io/minisign/) keys, which `install.sh`
-and `self-update` verify before anything is replaced (primary key
+hardened systemd unit, and no root. Releases are signed twice, classic and
+post-quantum, with offline [minisign](https://jedisct1.github.io/minisign/)
+keys, which `install.sh` and `self-update` verify before anything is
+replaced (primary key
 `RWQWavktNED2FrnDC8yLcpUPBKv4JeUoguh4zMF2wCBxwRJKVs3vRZu3`; both keys are in
 [keys/](keys/)). See
 [Updates](https://kinomi.readthedocs.io/en/stable/operations/updates.html)

@@ -21,6 +21,10 @@ Before you start
   OS) and, to check the signature, either ``minisign`` or OpenSSL 3.
   Raspberry Pi OS 12 (bookworm) and newer, Debian 12 and newer and Ubuntu
   22.04 and newer have OpenSSL 3, so there is nothing to install.
+* Releases also carry a post-quantum signature. The script checks it with
+  minisign 2 or OpenSSL 3.5 (Raspberry Pi OS 13 and Debian 13 have it); on
+  older systems it says so and checks the classic signature only. The
+  installed kinomi checks both for every update.
 
 Step 1: decide who may see the status page
 ------------------------------------------

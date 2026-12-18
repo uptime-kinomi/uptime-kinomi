@@ -22,9 +22,12 @@ replace it in all commands below if yours is different.
    curl -fsSLO $base/uptime-kinomi-armv6
    curl -fsSLO $base/SHA256SUMS
    curl -fsSLO $base/SHA256SUMS.minisig
+   curl -fsSLO $base/SHA256SUMS.minisig2
 
 ``SHA256SUMS`` lists a checksum for every program file, and
-``SHA256SUMS.minisig`` is the signature of that list.
+``SHA256SUMS.minisig`` and ``SHA256SUMS.minisig2`` are two signatures of
+that list: a classic one and a post-quantum one, which a future quantum
+computer cannot forge either.
 
 Step 2: check the download
 --------------------------
@@ -52,6 +55,19 @@ release is ever signed with the backup key (ID ``6AD1615F6A7966B2``), use
 ``RWSyZnlqX2HRasxyKYKZQUmcQYpm5e9zHsDUFWTgvWDerhQj+DccOfUH`` instead. Both
 keys are also in the ``keys/`` directory of the repository.
 
+With minisign 2.0 or newer (not yet in Debian; see
+https://jedisct1.github.io/minisign/), also check the post-quantum
+signature:
+
+.. code-block:: sh
+
+   minisign -Vm SHA256SUMS -x SHA256SUMS.minisig2 -P U0zJNcKoUZ6uqwqGmSINBw/hyEE7IGoPo/K4Et3ghzK3xOQDcLY6YZUl
+
+That is the primary post-quantum key (ID ``ABAE9E51A8C235C9``); the backup
+key (ID ``A4156275153883C0``) is
+``U0zAgzgVdWIVpMzTh25RbD2jYa03eMPJbdtNhJn+OgziMGpqImzaSnVy``. kinomi's own
+``self-update`` checks both signatures for every update.
+
 .. note::
 
    No minisign and no way to install it? :doc:`install-script` can check
@@ -70,7 +86,7 @@ Step 3: install the program
 
    mkdir -p ~/.local/bin
    install -m 755 uptime-kinomi-armv6 ~/.local/bin/uptime-kinomi
-   rm uptime-kinomi-armv6 SHA256SUMS SHA256SUMS.minisig
+   rm uptime-kinomi-armv6 SHA256SUMS SHA256SUMS.minisig SHA256SUMS.minisig2
    ~/.local/bin/uptime-kinomi version
 
 .. code-block:: text

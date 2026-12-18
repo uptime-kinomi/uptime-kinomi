@@ -1,9 +1,12 @@
 //! `self-update`: install the latest signed release (SPEC.md §12.1, §12.2).
 //!
 //! Trust chain: the public keys in `keys/` are compiled in. They verify the
-//! minisign signature of `SHA256SUMS`, whose trusted comment names the
-//! version. `SHA256SUMS` then vouches for the binary. Nothing downloaded is
-//! used before it has been verified.
+//! two minisign signatures of `SHA256SUMS` (Ed25519 in `.minisig`, and the
+//! post-quantum SLH-DSA of Minisign 2 in `.minisig2`, which the older
+//! releases got too; both must hold), whose trusted comments name the
+//! version. `SHA256SUMS` then
+//! vouches for the binary. Nothing downloaded is used before it has been
+//! verified.
 
 use std::fmt;
 use std::fs;
@@ -18,9 +21,17 @@ use minisign_verify::{PublicKey, Signature};
 
 const RELEASES_URL: &str = "https://github.com/uptime-kinomi/uptime-kinomi/releases";
 
+/// Ed25519 release keys (`SHA256SUMS.minisig`).
 const PUBLIC_KEYS: [&str; 2] = [
     include_str!("../keys/uptime-kinomi-primary.pub"),
     include_str!("../keys/uptime-kinomi-backup.pub"),
+];
+
+/// Post-quantum SLH-DSA-SHA2-128s release keys (Minisign 2,
+/// `SHA256SUMS.minisig2`).
+const PQ_PUBLIC_KEYS: [&str; 2] = [
+    include_str!("../keys/uptime-kinomi-pq-primary.pub"),
+    include_str!("../keys/uptime-kinomi-pq-backup.pub"),
 ];
 
 /// Target triple → release asset name (SPEC.md §12).
@@ -34,6 +45,8 @@ const ASSETS: [(&str, &str); 5] = [
 
 const MAX_SUMS_BYTES: u64 = 16 * 1024;
 const MAX_SIGNATURE_BYTES: u64 = 1024;
+/// An SLH-DSA signature is 7856 bytes, in base64 with the comments.
+const MAX_PQ_SIGNATURE_BYTES: u64 = 16 * 1024;
 const MAX_BINARY_BYTES: u64 = 32 * 1024 * 1024;
 const TEST_RUN_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -123,8 +136,15 @@ pub fn run(options: &Options) -> Result<Outcome, Error> {
         &format!("{base}/SHA256SUMS.minisig"),
         MAX_SIGNATURE_BYTES,
     )?;
-    let keys = release_keys()?;
-    let release = verify_signature(&sums, &signature, &keys)?;
+    let pq_signature = fetch_optional(
+        &agent,
+        &format!("{base}/SHA256SUMS.minisig2"),
+        MAX_PQ_SIGNATURE_BYTES,
+    )?
+    .ok_or_else(|| {
+        err("the release has no post-quantum signature (SHA256SUMS.minisig2); refusing to update")
+    })?;
+    let release = verify_release(&sums, &signature, &pq_signature, &release_keys()?)?;
     if options.release.is_some_and(|wanted| wanted != release) {
         return Err(err(format!(
             "the signed checksums are for {release}, not the requested release"
@@ -250,6 +270,23 @@ fn http_agent() -> ureq::Agent {
         .new_agent()
 }
 
+/// Like [`fetch`], but `None` if the file does not exist (404).
+fn fetch_optional(agent: &ureq::Agent, url: &str, limit: u64) -> Result<Option<Vec<u8>>, Error> {
+    let fail = |e: ureq::Error| err(format!("download of {url} failed: {e}"));
+    let mut response = match agent.get(url).call() {
+        Ok(response) => response,
+        Err(ureq::Error::StatusCode(404)) => return Ok(None),
+        Err(e) => return Err(fail(e)),
+    };
+    response
+        .body_mut()
+        .with_config()
+        .limit(limit)
+        .read_to_vec()
+        .map(Some)
+        .map_err(fail)
+}
+
 fn fetch(agent: &ureq::Agent, url: &str, limit: u64) -> Result<Vec<u8>, Error> {
     let fail = |e: ureq::Error| err(format!("download of {url} failed: {e}"));
     let mut response = agent.get(url).call().map_err(|e| match e {
@@ -264,40 +301,85 @@ fn fetch(agent: &ureq::Agent, url: &str, limit: u64) -> Result<Vec<u8>, Error> {
         .map_err(fail)
 }
 
-pub(crate) fn release_keys() -> Result<Vec<PublicKey>, Error> {
-    PUBLIC_KEYS
-        .iter()
-        .map(|text| {
-            PublicKey::decode(text).map_err(|e| err(format!("invalid embedded release key: {e}")))
-        })
-        .collect()
+/// The release keys: Ed25519 and post-quantum.
+pub(crate) struct Keys {
+    pub classic: Vec<PublicKey>,
+    pub post_quantum: Vec<PublicKey>,
 }
 
-/// Verify the minisign signature of `sums` and return the version from the
-/// signed trusted comment.
+pub(crate) fn release_keys() -> Result<Keys, Error> {
+    let decode = |texts: &[&str]| -> Result<Vec<PublicKey>, Error> {
+        texts
+            .iter()
+            .map(|text| {
+                PublicKey::decode(text)
+                    .map_err(|e| err(format!("invalid embedded release key: {e}")))
+            })
+            .collect()
+    };
+    Ok(Keys {
+        classic: decode(&PUBLIC_KEYS)?,
+        post_quantum: decode(&PQ_PUBLIC_KEYS)?,
+    })
+}
+
+/// Verify both signatures of `sums`, Ed25519 (`classic`) and post-quantum,
+/// and return the version they name. Both must hold and name the same
+/// version: a quantum computer that could forge Ed25519 signatures cannot
+/// forge the SLH-DSA one, and an unexpected weakness of the newer SLH-DSA
+/// is still covered by Ed25519.
+pub(crate) fn verify_release(
+    sums: &[u8],
+    classic: &[u8],
+    post_quantum: &[u8],
+    keys: &Keys,
+) -> Result<Version, Error> {
+    let version = verify_signature(sums, classic, &keys.classic, "SHA256SUMS.minisig")?;
+    let pq_version = verify_signature(
+        sums,
+        post_quantum,
+        &keys.post_quantum,
+        "SHA256SUMS.minisig2",
+    )?;
+    if pq_version != version {
+        return Err(err(format!(
+            "the signatures name different versions ({version} and {pq_version})"
+        )));
+    }
+    Ok(version)
+}
+
+/// Verify one minisign signature of `sums` (in the file `name`) and return
+/// the version from its signed trusted comment.
 pub(crate) fn verify_signature(
     sums: &[u8],
     signature: &[u8],
     keys: &[PublicKey],
+    name: &str,
 ) -> Result<Version, Error> {
     let text =
-        std::str::from_utf8(signature).map_err(|_| err("SHA256SUMS.minisig is not valid UTF-8"))?;
-    let signature = Signature::decode(text)
-        .map_err(|e| err(format!("SHA256SUMS.minisig is malformed: {e}")))?;
-    // Legacy (non-prehashed) signatures are rejected: allow_legacy = false.
+        std::str::from_utf8(signature).map_err(|_| err(format!("{name} is not valid UTF-8")))?;
+    let signature =
+        Signature::decode(text).map_err(|e| err(format!("{name} is malformed: {e}")))?;
+    // Legacy (non-prehashed) Ed25519 signatures are rejected: allow_legacy =
+    // false. A key only verifies signatures of its own algorithm.
     if !keys
         .iter()
         .any(|key| key.verify(sums, &signature, false).is_ok())
     {
-        return Err(err(
-            "SHA256SUMS is not signed by an uptime-kinomi release key; refusing to update",
-        ));
+        return Err(err(format!(
+            "{name}: SHA256SUMS is not signed by an uptime-kinomi release key; refusing to update"
+        )));
     }
     signature
         .trusted_comment()
         .strip_prefix("uptime-kinomi ")
         .and_then(Version::parse)
-        .ok_or_else(|| err("the signed trusted comment is not 'uptime-kinomi X.Y.Z'"))
+        .ok_or_else(|| {
+            err(format!(
+                "{name}: the signed trusted comment is not 'uptime-kinomi X.Y.Z'"
+            ))
+        })
 }
 
 /// Find the SHA-256 of `asset` in a strictly formatted `SHA256SUMS`.
@@ -529,14 +611,28 @@ mod tests {
     use crate::testutil::TestDir;
 
     const TEST_PUB: &str = include_str!("../testdata/update/test.pub");
+    const TEST_PQ_PUB: &str = include_str!("../testdata/update/test-pq.pub");
     const SUMS: &[u8] = include_bytes!("../testdata/update/SHA256SUMS");
+    const GOOD: &[u8] = include_bytes!("../testdata/update/good.minisig");
+    const GOOD_PQ: &[u8] = include_bytes!("../testdata/update/good.minisig2");
 
     fn test_keys() -> Vec<PublicKey> {
         vec![PublicKey::decode(TEST_PUB).unwrap()]
     }
 
+    fn both_test_keys() -> Keys {
+        Keys {
+            classic: test_keys(),
+            post_quantum: vec![PublicKey::decode(TEST_PQ_PUB).unwrap()],
+        }
+    }
+
     fn verify(signature_file: &[u8]) -> Result<Version, Error> {
-        verify_signature(SUMS, signature_file, &test_keys())
+        verify_signature(SUMS, signature_file, &test_keys(), "SHA256SUMS.minisig")
+    }
+
+    fn verify_both(classic: &[u8], post_quantum: &[u8]) -> Result<Version, String> {
+        verify_release(SUMS, classic, post_quantum, &both_test_keys()).map_err(|e| e.0)
     }
 
     #[test]
@@ -586,7 +682,47 @@ mod tests {
 
     #[test]
     fn embedded_release_keys_decode() {
-        assert_eq!(release_keys().unwrap().len(), 2);
+        let keys = release_keys().unwrap();
+        assert_eq!((keys.classic.len(), keys.post_quantum.len()), (2, 2));
+        // The right kind in each place (Ed25519 keys start with "RW", SLH-DSA
+        // keys with "U0"), primary and backup differ, and no TEST key made
+        // it into a release.
+        for (texts, prefix) in [(PUBLIC_KEYS, "RW"), (PQ_PUBLIC_KEYS, "U0")] {
+            for text in texts {
+                assert!(!text.contains("TEST"), "a TEST key is embedded: {text}");
+                let key = text.lines().nth(1).unwrap();
+                assert!(key.starts_with(prefix), "{key}");
+            }
+            assert_ne!(texts[0], texts[1]);
+        }
+    }
+
+    #[test]
+    fn copies_of_the_keys_match() {
+        // install.sh and the Ansible roles check signatures themselves.
+        let key = |file: &str| file.lines().nth(1).unwrap().to_string();
+        let script = include_str!("../contrib/install.sh");
+        for (var, file) in [
+            ("KEY_PRIMARY", PUBLIC_KEYS[0]),
+            ("KEY_BACKUP", PUBLIC_KEYS[1]),
+            ("KEY_PQ_PRIMARY", PQ_PUBLIC_KEYS[0]),
+            ("KEY_PQ_BACKUP", PQ_PUBLIC_KEYS[1]),
+        ] {
+            let line = format!("\n{var}=\"{}\"\n", key(file));
+            assert!(script.contains(&line), "{var} in install.sh");
+        }
+        for vars in [
+            include_str!("../contrib/ansible-role-user/vars/main.yml"),
+            include_str!("../contrib/ansible-role-root/vars/main.yml"),
+        ] {
+            for (list, files) in [
+                ("kinomi_release_keys:", PUBLIC_KEYS),
+                ("kinomi_release_pq_keys:", PQ_PUBLIC_KEYS),
+            ] {
+                let expected = format!("{list}\n  - {}\n  - {}\n", key(files[0]), key(files[1]));
+                assert!(vars.contains(&expected), "{list} in an Ansible role");
+            }
+        }
     }
 
     #[test]
@@ -599,13 +735,14 @@ mod tests {
 
     #[test]
     fn rejected_signatures() {
-        let good = include_bytes!("../testdata/update/good.minisig");
+        let good = GOOD;
+        let name = "SHA256SUMS.minisig";
         // Tampered checksums.
         let mut tampered = SUMS.to_vec();
         tampered[0] ^= 1;
-        assert!(verify_signature(&tampered, good, &test_keys()).is_err());
+        assert!(verify_signature(&tampered, good, &test_keys(), name).is_err());
         // Valid signature, but not by a trusted key.
-        assert!(verify_signature(SUMS, good, &release_keys().unwrap()).is_err());
+        assert!(verify_signature(SUMS, good, &release_keys().unwrap().classic, name).is_err());
         assert!(verify(include_bytes!("../testdata/update/other-key.minisig")).is_err());
         // Signed, but for another product.
         assert!(verify(include_bytes!("../testdata/update/wrong-comment.minisig")).is_err());
@@ -614,6 +751,38 @@ mod tests {
         // Garbage.
         assert!(verify(b"").is_err());
         assert!(verify(&[0xff, 0xfe]).is_err());
+    }
+
+    #[test]
+    fn post_quantum_signatures() {
+        assert_eq!(verify_both(GOOD, GOOD_PQ), Ok(Version(1, 2, 3)));
+        // Signed by another SLH-DSA key (same key ID), for another product,
+        // or for another version than the Ed25519 signature.
+        let pq = |name: &str| std::fs::read(format!("testdata/update/{name}")).unwrap();
+        assert!(verify_both(GOOD, &pq("other-key.minisig2")).is_err());
+        assert!(verify_both(GOOD, &pq("wrong-comment.minisig2")).is_err());
+        assert!(
+            verify_both(GOOD, &pq("other-version.minisig2"))
+                .unwrap_err()
+                .contains("different versions")
+        );
+        // Each signature only counts in its own place, with its own keys:
+        // an Ed25519 signature twice is no post-quantum signature.
+        assert!(verify_both(GOOD_PQ, GOOD).is_err());
+        assert!(verify_both(GOOD, GOOD).is_err());
+        let ed25519_only = Keys {
+            classic: test_keys(),
+            post_quantum: test_keys(),
+        };
+        assert!(verify_release(SUMS, GOOD, GOOD_PQ, &ed25519_only).is_err());
+        // Tampered checksums, the real release keys, garbage.
+        let mut tampered = SUMS.to_vec();
+        tampered[0] ^= 1;
+        assert!(verify_release(&tampered, GOOD, GOOD_PQ, &both_test_keys()).is_err());
+        let real = release_keys().unwrap();
+        assert!(verify_signature(SUMS, GOOD_PQ, &real.post_quantum, "x").is_err());
+        assert!(verify_both(GOOD, b"").is_err());
+        assert!(verify_both(GOOD, &[0xff; 20]).is_err());
     }
 
     #[test]

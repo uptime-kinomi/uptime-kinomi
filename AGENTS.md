@@ -90,7 +90,7 @@ contrib/                   install.sh, example config, systemd units, nginx/apac
 docs/                      user documentation (Sphinx, Read the Docs), its tested examples, logo and generator
 fuzz/                      cargo-fuzz targets and seed corpus
 ci/                        QEMU smoke test of the release binaries
-keys/                      the two public release keys (minisign)
+keys/                      the public release keys: two Ed25519 (minisign), two post-quantum SLH-DSA (minisign 2)
 tests/                     integration tests: documented configurations, upgrades from old releases
 testdata/                  generated test vectors and old releases' data (with their generator scripts)
 ```

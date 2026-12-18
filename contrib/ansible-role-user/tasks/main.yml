@@ -29,7 +29,9 @@
   register: kinomi_installed
 
 # The latest release for this CPU, verified like contrib/install.sh does:
-# the minisign signature of SHA256SUMS, then the checksum of the binary.
+# the two minisign signatures of SHA256SUMS (Ed25519, and post-quantum
+# SLH-DSA where minisign 2 or OpenSSL 3.5 can check it), then the checksum
+# of the binary.
 - name: Install the latest release (only if not installed)
   when: not kinomi_installed.stat.exists
   block:
@@ -47,7 +49,17 @@
       loop:
         - SHA256SUMS
         - SHA256SUMS.minisig
+        - SHA256SUMS.minisig2
         - "{{ kinomi_asset }}"
+
+    - name: Verify the post-quantum signature (minisign 2 or OpenSSL 3.5)
+      ansible.builtin.script:
+        cmd: >-
+          {{ role_path }}/../verify-minisig2.sh SHA256SUMS SHA256SUMS.minisig2
+          {{ kinomi_release_pq_keys | join(' ') }}
+        chdir: "{{ kinomi_download_dir }}"
+      register: kinomi_pq_signature
+      changed_when: false
 
     - name: Verify signature and checksum (needs minisign)
       # As contrib/install.sh: a signature by one of the release keys, a
@@ -58,16 +70,23 @@
           set -eu
           ok=
           for key in {{ kinomi_release_keys | join(' ') }}; do
-              if out=$(minisign -V -P "$key" -m SHA256SUMS 2>/dev/null); then ok=1; break; fi
+              if out=$(minisign -V -P "$key" -m SHA256SUMS -x SHA256SUMS.minisig 2>/dev/null); then ok=1; break; fi
           done
           [ -n "$ok" ] || { echo "SHA256SUMS is not signed by a release key" >&2; exit 1; }
           version=$(printf '%s\n' "$out" | sed -n 's/^Trusted comment: uptime-kinomi \([0-9]*\.[0-9]*\.[0-9]*\)$/\1/p')
           [ -n "$version" ] || { echo "unexpected trusted comment" >&2; exit 1; }
+          case "$KINOMI_PQ" in
+              unchecked) echo "note: the post-quantum signature is not checked here (needs minisign 2 or OpenSSL 3.5)" >&2 ;;
+              "uptime-kinomi $version") ;;
+              *) echo "the post-quantum signature names '$KINOMI_PQ', not uptime-kinomi $version" >&2; exit 1 ;;
+          esac
           sha256sum --check --ignore-missing --strict SHA256SUMS
           chmod 755 {{ kinomi_asset }}
           ./{{ kinomi_asset }} version | grep -q "^uptime-kinomi $version (" ||
               { echo "the binary does not report version $version" >&2; exit 1; }
         chdir: "{{ kinomi_download_dir }}"
+      environment:
+        KINOMI_PQ: "{{ kinomi_pq_signature.stdout | trim }}"
       changed_when: false
 
     - name: Binary

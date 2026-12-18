@@ -327,7 +327,8 @@ pub fn release(data: &[u8]) {
         _ => (data, &[][..]),
     };
     if let Ok(keys) = update::release_keys() {
-        let _ = update::verify_signature(sums, sig, &keys);
+        let _ = update::verify_signature(sums, sig, &keys.classic, "SHA256SUMS.minisig");
+        let _ = update::verify_release(sums, sig, sig, &keys);
     }
     for asset in ["uptime-kinomi-armv6", "uptime-kinomi-x86_64"] {
         let _ = update::checksum_for(sums, asset);

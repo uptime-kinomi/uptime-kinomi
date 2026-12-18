@@ -26,4 +26,9 @@ rustc-ice-*.txt
 # Sphinx output (docs/)
 docs/_build
 
+# Signatures (minisign, Minisign 2): never commit release signatures; the
+# test vectors are made with TEST keys.
 *.minisig
+*.minisig2
+!testdata/update/*.minisig
+!testdata/update/*.minisig2

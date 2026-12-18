@@ -2134,29 +2134,40 @@ a binary on the release page can also replace the checksum file. Therefore
 the checksum file is **signed with a key that is not stored on GitHub**, and
 the matching public keys are compiled into kinomi.
 
-- **Format:** [minisign](https://jedisct1.github.io/minisign/) (Ed25519,
-  compatible with OpenBSD signify). Verification in kinomi uses the small,
-  dependency-free `minisign-verify` crate.
+- **Format:** [minisign](https://jedisct1.github.io/minisign/), twice
+  (since 1.7): **Ed25519** (compatible with OpenBSD signify) and the
+  post-quantum **SLH-DSA-SHA2-128s** of Minisign 2 (FIPS 205, a hash-based
+  signature: its security rests only on SHA-256). Both must be valid, like
+  the hybrid key exchange of TLS (§11): a quantum computer that could forge
+  Ed25519 signatures cannot forge the SLH-DSA one, and an unexpected
+  weakness of the newer SLH-DSA is still covered by Ed25519. Verification
+  in kinomi uses the small, dependency-free `minisign-verify` crate (pure
+  Rust, both algorithms).
 - **Assets of every release:**
 
   | File | Content |
   |---|---|
   | `uptime-kinomi-<suffix>` | static binaries (§12, table above) |
   | `SHA256SUMS` | `<64 hex digits>  <file name>` per binary, sorted |
-  | `SHA256SUMS.minisig` | minisign signature of `SHA256SUMS` |
+  | `SHA256SUMS.minisig` | minisign signature of `SHA256SUMS` (Ed25519) |
+  | `SHA256SUMS.minisig2` | Minisign 2 signature of `SHA256SUMS` (SLH-DSA, 7856 bytes); also added to every release before 1.7, so downgrades need no exception |
 
-- **Trusted comment:** the signature's (signed) trusted comment is exactly
-  `uptime-kinomi X.Y.Z`. This binds the checksums to a version and prevents
+- **Trusted comment:** each signature's (signed) trusted comment is exactly
+  `uptime-kinomi X.Y.Z`, the same in both. This binds the checksums to a version and prevents
   rollback attacks (serving an old, validly signed release with known bugs).
-- **Keys:** two key pairs, a primary and a backup, both kept **offline** by the
-  maintainer (password-protected, backed up off-site). Both public keys are
-  embedded in the binary (from `keys/`); a signature by either is accepted.
-  Rotation: a release signed with an old key ships new public keys.
+- **Keys:** for each algorithm two key pairs, a primary and a backup, all
+  kept **offline** by the maintainer (password-protected, backed up
+  off-site). The public keys are embedded in the binary (from `keys/`) and
+  in `install.sh` (a test checks that they match); for each signature, one
+  by either key of its algorithm is accepted. Rotation: a release signed
+  with an old key ships new public keys.
 
   | Key | ID | Public key |
   |---|---|---|
-  | primary | `16F640342DF96A16` | `RWQWavktNED2FrnDC8yLcpUPBKv4JeUoguh4zMF2wCBxwRJKVs3vRZu3` |
-  | backup | `6AD1615F6A7966B2` | `RWSyZnlqX2HRasxyKYKZQUmcQYpm5e9zHsDUFWTgvWDerhQj+DccOfUH` |
+  | primary (Ed25519) | `16F640342DF96A16` | `RWQWavktNED2FrnDC8yLcpUPBKv4JeUoguh4zMF2wCBxwRJKVs3vRZu3` |
+  | backup (Ed25519) | `6AD1615F6A7966B2` | `RWSyZnlqX2HRasxyKYKZQUmcQYpm5e9zHsDUFWTgvWDerhQj+DccOfUH` |
+  | primary (SLH-DSA) | `ABAE9E51A8C235C9` | `U0zJNcKoUZ6uqwqGmSINBw/hyEE7IGoPo/K4Et3ghzK3xOQDcLY6YZUl` |
+  | backup (SLH-DSA) | `A4156275153883C0` | `U0zAgzgVdWIVpMzTh25RbD2jYa03eMPJbdtNhJn+OgziMGpqImzaSnVy` |
 - **Additionally**, CI attaches GitHub
   [artifact attestations](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations)
   (Sigstore, SLSA build provenance). They prove that a binary was built by the
@@ -2168,30 +2179,39 @@ the matching public keys are compiled into kinomi.
      run the QEMU smoke tests, create `SHA256SUMS` and attestations, and
      upload everything to a **pre-release**. Its files are publicly
      downloadable, but `self-update` ignores it: a pre-release is never
-     "latest", and without `SHA256SUMS.minisig` it is refused even with
+     "latest", and without its signatures it is refused even with
      `--release`.
   2. The maintainer runs `contrib/release/sign-release.sh vX.Y.Z` on their
      own machine, in a checkout of the repository with the reviewed tag
-     (for `keys/` and its commit). It needs `sh`, `curl`, `minisign`,
-     `cosign` (Debian package), `python3`, `git` and `sha256sum` (or
-     `shasum`), and no GitHub login. It downloads the assets, verifies the
+     (for `keys/` and its commit). It needs `sh`, `curl`, `minisign` 2.0 or
+     newer (SLH-DSA), `cosign` (Debian package), `python3`, `git` and
+     `sha256sum` (or `shasum`), and no GitHub login. It downloads the assets, verifies the
      checksums, then the attestation of every binary (fetched from GitHub's
      public API, checked by cosign): built by `release.yml` for that tag,
      from **the commit the tag has in the local checkout** (not whatever the
      tag on GitHub points to), on a GitHub-hosted runner. Only then it signs
-     `SHA256SUMS` with `minisign -S -t "uptime-kinomi X.Y.Z"` and checks the
-     signature against `keys/`.
-  3. The signature is uploaded and the release is marked as "latest": by the
-     script with a fine-grained `GITHUB_TOKEN` (this repository only,
+     `SHA256SUMS` with both keys (`minisign -S -t "uptime-kinomi X.Y.Z"`)
+     and checks both signatures against `keys/`.
+  3. The signatures are uploaded and the release is marked as "latest": by
+     the script with a fine-grained `GITHUB_TOKEN` (this repository only,
      "Contents: read and write"), or by hand in the browser.
+
+  `sign-release.sh --add-pq vX.Y.Z` gave the releases before 1.7 their
+  `SHA256SUMS.minisig2`: it signs only a `SHA256SUMS` whose Ed25519
+  signature by a key in `keys/` names that version.
 
   So a compromised GitHub account or CI can publish a release, but not one
   that any installed kinomi accepts, and replaced binaries or a moved tag
   are noticed before signing.
 - **Manual verification** (documented in the manual installation guide,
   `docs/installation/manual.rst`):
-  `minisign -Vm SHA256SUMS -P <public key from the table above>` and then
-  `sha256sum --ignore-missing -c SHA256SUMS`.
+  `minisign -Vm SHA256SUMS -P <Ed25519 key from the table above>`, with
+  minisign 2 also `minisign -Vm SHA256SUMS -x SHA256SUMS.minisig2 -P
+  <SLH-DSA key>`, and then `sha256sum --ignore-missing -c SHA256SUMS`.
+  `install.sh` checks the Ed25519 signature with minisign or OpenSSL 3,
+  and the SLH-DSA one with minisign 2 or OpenSSL 3.5; a system with
+  neither (e.g. Debian 12) gets a note, and the installed kinomi checks
+  both for every update.
 
 ### 12.2 `self-update`
 
@@ -2205,13 +2225,16 @@ signed release for the same platform. The uptime-kinomi binary never runs
    current user (e.g. `~/.local/bin`). kinomi refuses to update binaries in
    `/usr/bin`, `/bin`, `/usr/sbin` or `/sbin` (those belong to a package
    manager) and never asks for or uses root; this also applies to `--check`.
-2. **Fetch metadata:** download `SHA256SUMS` (max 16 KiB) and
-   `SHA256SUMS.minisig` (max 1 KiB) from
+2. **Fetch metadata:** download `SHA256SUMS` (max 16 KiB),
+   `SHA256SUMS.minisig` (max 1 KiB) and `SHA256SUMS.minisig2` (max 16 KiB;
+   since 1.7) from
    `releases/latest/download/` (or `releases/download/vX.Y.Z/` with
    `--release`). HTTPS only, certificate verification always on, at most 5
    redirects, all of them HTTPS, timeouts on every step.
-3. **Verify:** the signature must be valid for one of the embedded public
-   keys. The trusted comment must be exactly `uptime-kinomi X.Y.Z` and
+3. **Verify:** both signatures must be valid, each for one of the embedded
+   public keys of its algorithm (since 1.7; a release without
+   `SHA256SUMS.minisig2` is refused). Both trusted comments must be exactly
+   `uptime-kinomi X.Y.Z`, with the same version, and
    `X.Y.Z` must be newer than the running version (an older or equal version
    needs `--release X.Y.Z --allow-downgrade`). `SHA256SUMS` is parsed strictly
    (§12.1 line format, only known asset names, no duplicates; the order is

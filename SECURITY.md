@@ -44,17 +44,20 @@ What kinomi promises is in [SPEC.md §11](SPEC.md#11-security-summary) and
 
 ## Release keys
 
-Releases are signed with one of two minisign keys (primary and backup,
-[keys/](keys/)). Both are kept offline by the maintainer, never on GitHub
-or in CI. `self-update` and `install.sh` only install a release whose
-checksums are signed by one of them, so taking over the GitHub account or
-CI alone is not enough to ship an update.
+Releases are signed twice: with one of two Ed25519 minisign keys and,
+since 1.7, with one of two post-quantum SLH-DSA keys (Minisign 2), primary
+and backup each ([keys/](keys/)). All are kept offline by the maintainer,
+never on GitHub or in CI. `self-update` only installs a release whose
+checksums carry both signatures (`install.sh` and the Ansible roles check
+the post-quantum one where the system can), so taking over the GitHub
+account or CI alone is not enough to ship an update, and neither is a
+quantum computer that could forge Ed25519 signatures.
 
 If a key is ever lost or exposed:
 
-1. The next release is signed with the other key and contains a new
-   key set without the exposed key. Installed versions accept it, because
-   they trust both keys.
+1. The next release is signed with the other key of the same algorithm
+   and contains a new key set without the exposed key. Installed versions
+   accept it, because they trust both keys of each algorithm.
 2. A GitHub security advisory and the changelog announce it, with the key
    ID. Releases signed with the exposed key after that date must not be
    installed.
