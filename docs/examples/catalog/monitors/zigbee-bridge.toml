@@ -1,6 +1,6 @@
 # Is Zigbee2MQTT connected to its broker? It keeps a retained message
-# "online" on its state topic, which the broker sends to every new
-# subscriber at once.
+# ({"state":"online"}) on its state topic, which the broker sends to every
+# new subscriber at once.
 config_version = 1
 type = "mqtt"
 name = "Zigbee bridge"

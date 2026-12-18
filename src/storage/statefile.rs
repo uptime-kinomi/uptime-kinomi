@@ -330,7 +330,14 @@ pub fn write_atomic(path: &Path, content: &[u8], mode: u32, sync: Durability) ->
         if sync == Durability::Durable {
             file.sync_data()?;
         }
-        fs::rename(&tmp, path)
+        fs::rename(&tmp, path)?;
+        // The rename itself is only durable once the directory is.
+        if sync == Durability::Durable {
+            if let Some(dir) = path.parent() {
+                let _ = fs::File::open(dir).and_then(|d| d.sync_all());
+            }
+        }
+        Ok(())
     })();
     if result.is_err() {
         let _ = fs::remove_file(&tmp);

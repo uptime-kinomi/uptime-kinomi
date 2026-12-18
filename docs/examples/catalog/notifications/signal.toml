@@ -8,4 +8,4 @@ events = ["down", "up", "gap"]
 [signal]
 url = "http://127.0.0.1:8080"
 number = "+491701234567"
-recipients = ["+491709876543", "group.dGVzdC1ncm91cC1pZC1rYWlub21p"]
+recipients = ["+491709876543", "group.dGVzdC1ncm91cC1pZC1raW5vbWk="]

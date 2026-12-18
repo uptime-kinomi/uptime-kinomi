@@ -39,7 +39,8 @@ bad; leave them out for the defaults below.
      - ``2.0`` / off
      - ``load 0.42 (4 CPUs)``
 
-``"0%"`` or ``0`` turns a limit off. Sizes are decimal (1 GB = 1000 MB).
+``"0%"`` (``disk``, ``memory``) or ``0`` (``temperature``, ``load``) turns
+a limit off. Sizes are decimal (1 GB = 1000 MB).
 
 Temperature
 -----------
@@ -48,9 +49,10 @@ Temperature
    :language: toml
    :caption: monitors/pi-temperature.toml
 
-A Raspberry Pi slows itself down from about 80 °C (85 °C on a Pi 4 and
-5). The sensor is ``/sys/class/thermal/thermal_zone0``; on boards with
-several zones choose another with ``zone = 1`` (``cat
+A Raspberry Pi slows itself down from about 80 °C, more and more up to
+the hard limit of 85 °C (a Pi 3B+ already a little from 60 °C). The
+sensor is ``/sys/class/thermal/thermal_zone0``; on boards with several
+zones choose another with ``zone = 1`` (``cat
 /sys/class/thermal/thermal_zone*/type`` lists them). ``check-config``
 warns if the sensor does not exist.
 

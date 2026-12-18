@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
-use super::{Context, Json, Kind, Message, Target, check_url, json, post_json};
+use super::{Context, Json, Kind, Message, Target, check_token, check_url, json, post_json};
 use crate::config::FileProblems;
 use crate::config::secret::Secret;
 
@@ -39,6 +39,7 @@ pub fn build(file: GotifyFile, ctx: &Context, p: &mut FileProblems) -> Option<Go
         p.error("gotify needs token or token_file");
         return None;
     };
+    check_token("gotify.token", token.expose(), &file.url, p);
     Some(Gotify {
         url: format!("{}/message", file.url.trim_end_matches('/')),
         token,

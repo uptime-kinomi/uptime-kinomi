@@ -351,7 +351,7 @@ fn check_config(cli_dir: Option<&Path>) -> ExitCode {
         let state = if m.enabled { "" } else { " (disabled)" };
         let every = config::duration::Dur(m.interval).to_string();
         say!(
-            "  {:<24} {:<5} every {every:>5}  {}{state}",
+            "  {:<24} {:<7} every {every:>5}  {}{state}",
             m.id,
             m.kind.name(),
             m.check.target()

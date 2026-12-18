@@ -738,7 +738,7 @@ mod tests {
             "{m}"
         );
         assert!(
-            m.contains("kinomi_monitor_uptime_ratio{monitor=\"web\",window=\"24h\"} 0.66667\n"),
+            m.contains("kinomi_monitor_uptime_ratio{monitor=\"web\",window=\"24h\"} 0.66666\n"),
             "{m}"
         );
         write(dir.path(), &site, &Site::default(), true).unwrap();

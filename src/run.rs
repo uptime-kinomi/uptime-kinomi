@@ -32,6 +32,9 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Pages are re-rendered at least this often even if nothing changed, so
 /// "last updated" and durations stay current.
 const RENDER_AT_LEAST_EVERY: Duration = Duration::from_secs(600);
+/// How long queued notifications may take at shutdown (systemd waits
+/// 90 s by default).
+const NOTIFY_DRAIN: Duration = Duration::from_secs(20);
 
 /// A clock this far off the NTP server is reported on stderr.
 const CLOCK_WARN_MS: i64 = 10_000;
@@ -175,9 +178,10 @@ pub fn run(mut config: Config) -> Result<(), String> {
     )?;
     service.auth = server_options.as_ref().and_then(|o| o.auth.clone());
     service.gaps = gaps;
+    let mut notifier_thread = None;
     if !notifier_list.is_empty() {
         let (job_tx, job_rx) = mpsc::channel();
-        notifiers::spawn(notifier_list, job_rx, tx.clone());
+        notifier_thread = notifiers::spawn(notifier_list, job_rx, tx.clone());
         service.notify_tx = Some(job_tx);
     }
     let enabled = service
@@ -307,8 +311,23 @@ pub fn run(mut config: Config) -> Result<(), String> {
     }
 
     scheduler.stop();
-    // Programs of command monitors run in their own process groups and
-    // would outlive kinomi without a service manager.
+    while let Ok(event) = rx.try_recv() {
+        service.handle(event);
+    }
+    // Queued notifications still go out (one attempt each), for a while: a
+    // monitor that is DOWN after the restart does not notify again.
+    notifiers::STOPPING.store(true, Ordering::Relaxed);
+    service.notify_tx = None;
+    if let Some(thread) = notifier_thread {
+        let until = Instant::now() + NOTIFY_DRAIN;
+        while !thread.is_finished() && Instant::now() < until {
+            if let Ok(event) = rx.recv_timeout(Duration::from_millis(100)) {
+                service.handle(event);
+            }
+        }
+    }
+    // Programs of command monitors and notifiers run in their own process
+    // groups and would outlive kinomi without a service manager.
     crate::program::kill_running();
     while let Ok(event) = rx.try_recv() {
         service.handle(event);

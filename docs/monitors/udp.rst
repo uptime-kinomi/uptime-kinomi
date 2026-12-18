@@ -92,12 +92,11 @@ Messages you may see
      - An answer came (``reply ok``: with the ``expect`` bytes).
    * - ``unexpected reply``
      - An answer came, but without the ``expect`` bytes: another service
-       on that port, or the request was refused (e.g. a wrong SNMP
-       community).
+       on that port, or an error answer (e.g. SNMP "no such object").
    * - ``connection refused``
      - The host is there, but nothing listens on that port.
    * - ``timeout``
-     - No answer: the service is down, ignores the request, or a firewall
-       drops the packets.
+     - No answer: the service is down, ignores the request (SNMP ignores
+       a wrong community), or a firewall drops the packets.
    * - ``host not found``, ``host unreachable``, ``network unreachable``
      - The name does not resolve, or the Pi has no route to it.

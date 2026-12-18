@@ -204,8 +204,8 @@ fn parse_hash(text: &str) -> Option<Hash> {
 /// truncated to 72 bytes. (The bcrypt crate's raw function panics on empty or
 /// longer keys, which this can never pass.)
 fn bcrypt_digest(cost: u32, salt: [u8; 16], password: &[u8]) -> [u8; 24] {
-    let mut key: Vec<u8> = password.iter().copied().take(71).collect();
-    key.push(0);
+    // The NUL is part of what is cut: a 72-byte password has none.
+    let key: Vec<u8> = password.iter().copied().chain([0]).take(72).collect();
     bcrypt::bcrypt(cost.clamp(4, 31), salt, &key)
 }
 
@@ -248,6 +248,19 @@ mod tests {
             parse_hash("$2a$05$CCCCCCCCCCCCCCCCCCCCC.E5YPO9kmyuRGyh0XouQYb4YMJKvyOeW").unwrap();
         let digest = bcrypt_digest(hash.cost, hash.salt, b"U*U");
         assert_eq!(&digest[..23], &hash.digest);
+    }
+
+    #[test]
+    fn passwords_of_72_bytes_and_more() {
+        // Made with Python's bcrypt package (the standard algorithm, as
+        // htpasswd, nginx and Apache use it).
+        let hash =
+            parse_hash("$2b$04$abcdefghijklmnopqrstuum2G75IXDN/xsgbNa/hCiPSKyIHQd70S").unwrap();
+        let password = b"0123456789".repeat(8);
+        let check = |p: &[u8]| bcrypt_digest(hash.cost, hash.salt, p)[..23] == hash.digest;
+        assert!(check(&password[..72]));
+        assert!(check(&password)); // bcrypt only uses the first 72 bytes
+        assert!(!check(&password[..71]));
     }
 
     #[test]

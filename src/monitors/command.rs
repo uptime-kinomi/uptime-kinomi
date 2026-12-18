@@ -91,7 +91,7 @@ impl Check for CommandCheck {
                 None => return CheckResult::fail(Some(start.elapsed()), "cannot start program"),
             },
         };
-        let spawned = command.spawn();
+        let spawned = program::spawn(&mut command);
         // Command holds the write end of the pipe: closing it lets the
         // reader see the end of the output once the program is done.
         drop(command);

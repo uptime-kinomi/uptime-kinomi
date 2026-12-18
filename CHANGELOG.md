@@ -30,7 +30,64 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Notifications are not sent again after an answer that will not change
+  (HTTP 4xx other than 408 and 429, e.g. a wrong token), nor after an
+  e-mail whose end the mail server did not confirm (it may have arrived).
+- Messages still queued when kinomi stops (e.g. for an update) are sent
+  before it ends, one attempt each, for up to 20 s. Before, they were
+  lost, and a monitor that was DOWN after the restart never notified.
+- http monitors follow only real redirects (301, 302, 303, 307, 308); a
+  304 or 300 is rated like any other status. A relative `Location` is
+  resolved as in RFC 3986 (queries, fragments, `../`).
+- `check-config` warns about a `resend_interval` below 1 minute, and
+  about tokens of ntfy, Gotify and Matrix sent over `http://` to another
+  machine; a token with a line break is an error.
+- `check-config` lists monitors with their type aligned also for
+  `command` and `system`.
 - Upgrade test: also reads the data written by 1.5.0.
+
+### Fixed
+
+- Log: a write that failed part-way (disk full) wrote its lines twice on
+  the next attempt; a line cut off by a power cut swallowed the next one.
+- A clock far ahead for a moment (a bad real-time clock, a wrong NTP
+  answer) deleted all log files and the history, and after the clock was
+  right again the events since the last state save were lost at the next
+  restart.
+- Gap detection measured from the day before if the last log line was cut
+  off by a power cut.
+- `ntp` monitors and the clock check rejected good answers of fast time
+  servers in the LAN now and then as `invalid reply` (millisecond
+  rounding); unreachable hosts are reported as such, not as `timeout`.
+- dns monitors failed with `network unreachable` when the system's
+  nameserver is a link-local IPv6 address (`fe80::1%wlan0`).
+- Basic Auth: passwords of exactly 72 bytes were hashed differently from
+  htpasswd, nginx and Apache.
+- `/metrics` rounded the uptime ratio up (one failed check in 30 days
+  showed as `1.00000`); it is rounded down like on the pages.
+- A control character in an incident's text made the Atom feed invalid
+  XML; such text is a `check-config` error, and characters XML does not
+  allow are dropped from all generated pages and feeds.
+- The built-in server did not answer requests whose head ends with bare
+  line feeds.
+- `--config-dir ../dir` made every `command` program "contain ..".
+- `self-update` gave the new binary the mode 0755 minus the umask (with
+  umask 077, a root-installed binary the service user could not run).
+- `command` programs started while kinomi was stopping could outlive it.
+- The mode B proxy examples did not pass `/healthz` to kinomi.
+
+### Security
+
+- The built-in server counts the time a connection waits for a handler
+  against its 5 s for the request head, and a client address other than
+  loopback (a reverse proxy) may hold at most 4 connections: a few idle
+  connections from one machine could block it for many seconds, also for
+  push requests.
+- TOML errors no longer show the line of the file: it could hold a
+  password or token (`check-config` output, journal).
+- Release builds (tags) do not use a cached `cross` binary, and
+  `sign-release.sh` passes the GitHub token to curl in a file, not on
+  its command line.
 
 ## [1.5.0] - 2026-12-11
 

@@ -50,7 +50,7 @@ pub fn parse(
     let raw: MaintenanceFile = match toml::from_str(text) {
         Ok(raw) => raw,
         Err(e) => {
-            p.error(e.to_string());
+            p.error(crate::config::toml_error(text, &e));
             return None;
         }
     };

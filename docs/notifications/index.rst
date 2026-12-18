@@ -126,9 +126,11 @@ Every notification is logged with its result:
    2026-10-22T14:05:11Z event=NOTIFY monitor=blog notifier=phone kind=down ok=true
    2026-10-22T14:05:41Z event=NOTIFY monitor=blog notifier=chat kind=down ok=false msg="HTTP 401"
 
-kinomi tries each notification up to three times (after 5 and 30 seconds).
-``ok=false`` after the last attempt means it was not delivered; ``msg``
-says why:
+kinomi tries each notification up to three times (after 5 and 30
+seconds), except when another attempt cannot help (``HTTP 401``, ``HTTP
+404`` and the like). Messages still waiting when kinomi stops (e.g. for an
+update) are sent before it ends, for up to 20 seconds. ``ok=false`` means
+it was not delivered; ``msg`` says why:
 
 .. list-table::
    :widths: 30 70

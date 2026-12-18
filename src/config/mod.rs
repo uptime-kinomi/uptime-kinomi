@@ -324,6 +324,22 @@ pub fn load(dir: &Path, env: paths::EnvFn, runtime: Option<&Path>) -> (Option<Co
     (config, problems)
 }
 
+/// A TOML syntax or type error as `line 5, column 9: <message>`, without
+/// the excerpt of the file that toml's own message shows: that line may
+/// hold a password or token (e.g. a misspelt `tokn = "..."`).
+pub fn toml_error(text: &str, e: &toml::de::Error) -> String {
+    let message = e.message().trim_end();
+    match e.span() {
+        Some(span) => {
+            let before = &text.as_bytes()[..span.start.min(text.len())];
+            let line = before.iter().filter(|b| **b == b'\n').count() + 1;
+            let column = before.iter().rev().take_while(|b| **b != b'\n').count() + 1;
+            format!("line {line}, column {column}: {message}")
+        }
+        None => message.to_string(),
+    }
+}
+
 /// Data, logs and pages inside the configuration directory get lost when
 /// the configuration is deployed by replacing the directory (Ansible roles)
 /// and end up in Git with it.

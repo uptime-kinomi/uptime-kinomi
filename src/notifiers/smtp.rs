@@ -181,7 +181,7 @@ impl Target for Smtp {
             &id,
         );
         self.deliver(&mail, deadline).map_err(|e| Failure {
-            retry: !matches!(e, Error::Partial { .. }),
+            retry: !matches!(e, Error::Partial { .. } | Error::Unconfirmed(_)),
             msg: e.to_string(),
         })
     }
@@ -271,7 +271,14 @@ impl Smtp {
         }
         s.command(b"DATA\r\n", 354, Step::Data)?;
         s.write(dot_stuff(mail).as_bytes())?;
-        s.command(b".\r\n", 250, Step::Data)?;
+        // From the final dot on, a lost answer is not a failed delivery:
+        // the server may have accepted the message.
+        s.write(b".\r\n")?;
+        match s.expect(250, Step::Data) {
+            Ok(()) => {}
+            Err(Error::Io(msg)) => return Err(Error::Unconfirmed(msg)),
+            Err(e) => return Err(e),
+        }
         // Delivered; the goodbye does not matter.
         let _ = s.write(b"QUIT\r\n");
         match rejected {
@@ -325,6 +332,9 @@ enum Error {
         rejected: usize,
         total: usize,
     },
+    /// The message was sent, but no answer to its end arrived: it may
+    /// have been delivered, so it is not sent again.
+    Unconfirmed(&'static str),
 }
 
 impl std::fmt::Display for Error {
@@ -343,6 +353,12 @@ impl std::fmt::Display for Error {
                 f,
                 "SMTP {code} after RCPT TO for {rejected} of {total} recipients (sent to the others)"
             ),
+            Error::Unconfirmed(msg) => {
+                write!(
+                    f,
+                    "SMTP: {msg} after the message (maybe sent; not sent again)"
+                )
+            }
         }
     }
 }
@@ -958,6 +974,45 @@ mod tests {
             to: vec!["a@example.org".into(), "b@example.org".into()],
             helo: "pi".into(),
         }
+    }
+
+    #[test]
+    fn no_answer_after_the_message_is_not_retried() {
+        // A server that takes the whole message and then goes silent: it
+        // may have queued it, so it must not be sent twice.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut out = stream.try_clone().unwrap();
+            let mut reader = BufReader::new(stream);
+            out.write_all(b"220 mail\r\n").unwrap();
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                let reply: &[u8] = match line.as_str() {
+                    l if l.starts_with("EHLO") => b"250 mail\r\n",
+                    l if l.starts_with("DATA") => b"354 go\r\n",
+                    ".\r\n" => return, // closes without an answer
+                    l if l.starts_with("MAIL") || l.starts_with("RCPT") => b"250 ok\r\n",
+                    _ => b"",
+                };
+                out.write_all(reply).unwrap();
+                line.clear();
+            }
+        });
+        let mut s = smtp(port, TlsMode::None, false);
+        s.to.truncate(1);
+        let failure = s
+            .send(&crate::notifiers::tests::agent(), &message())
+            .unwrap_err();
+        assert_eq!(
+            failure,
+            Failure {
+                msg: "SMTP: connection closed after the message (maybe sent; not sent again)"
+                    .into(),
+                retry: false,
+            }
+        );
     }
 
     #[test]

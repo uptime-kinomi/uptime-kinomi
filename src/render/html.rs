@@ -31,7 +31,10 @@ const RESOLVED_SHOWN: i64 = 7 * 86400;
 /// Maintenance windows starting within this time are announced.
 const MAINTENANCE_AHEAD: i64 = 7 * 86400;
 
-/// Escape text for HTML element content and attribute values.
+/// Escape text for HTML (and XML: the feed, SVG badges) element content
+/// and attribute values. Characters XML 1.0 does not allow (control
+/// characters other than tab and line breaks, U+FFFE, U+FFFF) are dropped,
+/// so a stray one cannot make a feed reader reject the whole feed.
 pub fn esc(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -41,6 +44,8 @@ pub fn esc(text: &str) -> String {
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&#39;"),
+            '\t' | '\n' | '\r' => out.push(c),
+            c if c < ' ' || c == '\u{fffe}' || c == '\u{ffff}' => {}
             c => out.push(c),
         }
     }
@@ -649,6 +654,11 @@ mod tests {
         // The page links the icon of its state.
         let page = render(true, "Web", vec![view(State::Up), view(State::Down)]);
         assert!(page.contains("<link rel=\"icon\" href=\"../assets/favicon-down.svg\""));
+    }
+
+    #[test]
+    fn xml_invalid_characters_are_dropped() {
+        assert_eq!(esc("a\u{1}b\u{ffff}c\td\n<"), "abc\td\n&lt;");
     }
 
     #[test]

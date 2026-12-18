@@ -66,7 +66,7 @@ pub fn parse(id: &str, text: &str, pages: &[Page], p: &mut FileProblems) -> Opti
     let raw: IncidentFile = match toml::from_str(text) {
         Ok(raw) => raw,
         Err(e) => {
-            p.error(e.to_string());
+            p.error(crate::config::toml_error(text, &e));
             return None;
         }
     };
@@ -102,6 +102,12 @@ pub fn parse(id: &str, text: &str, pages: &[Page], p: &mut FileProblems) -> Opti
     }
     if raw.text.len() > MAX_TEXT {
         p.error(format!("text must be at most {MAX_TEXT} bytes"));
+    }
+    // Other control characters are not allowed in XML (the Atom feed).
+    if raw.text.chars().any(|c| {
+        (c.is_control() && !matches!(c, '\n' | '\r' | '\t')) || c == '\u{fffe}' || c == '\u{ffff}'
+    }) {
+        p.error("text must not contain control characters other than line breaks and tabs");
     }
     let paragraphs = raw
         .text

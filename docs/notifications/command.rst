@@ -67,7 +67,9 @@ An example script
 
 An SMS through a USB modem with ``gammu-smsd`` (Debian package
 ``gammu-smsd``) reaches your phone even when the internet connection is
-the thing that is down:
+the thing that is down. kinomi's user needs write access to the SMS
+queue of ``gammu-smsd`` (usually: membership in its group), and exit 0
+means "queued", not "delivered":
 
 .. code-block:: sh
    :caption: scripts/sms.sh
@@ -145,7 +147,8 @@ for the rest:
    program = "scripts/pushover.sh"
 
 with ``allow = ["scripts/pushover.sh"]`` in ``[commands]`` and both IDs in
-the monitors' ``notifications``. The same pattern works for other services
+the monitors' ``notifications``. (With another configuration directory,
+adjust the path of ``pushover.curl`` in the script.) The same pattern works for other services
 with a simple web API.
 
 How it runs

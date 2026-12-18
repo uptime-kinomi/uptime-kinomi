@@ -2,9 +2,10 @@ MQTT monitors
 =============
 
 An ``mqtt`` monitor logs in to an MQTT broker, the message hub of most
-home automation (Mosquitto, the broker of Home Assistant, EMQX). It can
-also wait for a message on a topic: is the Zigbee bridge online, does the
-weather station still report? Available since kinomi 1.6.
+home automation (e.g. Mosquitto, also as the Home Assistant add-on, or
+EMQX). It can also wait for a message on a topic: is the Zigbee bridge
+online, does the weather station still report? Available since kinomi
+1.6.
 
 .. literalinclude:: /examples/catalog/monitors/mqtt-broker.toml
    :language: toml
@@ -25,9 +26,10 @@ sends at once to everyone who subscribes:
    :language: toml
    :caption: monitors/zigbee-bridge.toml
 
-Other examples: ``tasmota/<device>/LWT`` with ``Online`` (Tasmota),
-``shellies/<device>/online`` with ``true`` (Shelly),
-``homeassistant/status`` with ``online``.
+Other examples: ``tele/<device>/LWT`` with ``Online`` (Tasmota),
+``shellies/<device>/online`` with ``true`` (Shelly, first generation).
+Check with ``mosquitto_sub -v -t '<topic>'`` that a message arrives at
+once; if not, it is not retained.
 
 For a sensor that publishes regularly without retained messages, set
 ``timeout`` longer than its reporting interval (and ``interval`` longer
@@ -84,7 +86,7 @@ Keys
      - The password, better in a file.
    * - ``topic``
      - none
-     - Wait for a message on this topic.
+     - Wait for a message on this topic (1-256 bytes).
    * - ``expect``
      - none
      - The message must contain this text (needs ``topic``).
@@ -99,6 +101,10 @@ Messages you may see
      - All good.
    * - ``MQTT: bad user name or password``, ``MQTT: not authorized``
      - The login is wrong, or the account may not connect.
+   * - ``MQTT: server unavailable``, ``MQTT: client ID refused``,
+       ``MQTT: protocol version refused``
+     - The broker refuses connections for now, or does not speak MQTT
+       3.1.1.
    * - ``MQTT: subscription refused``
      - The account may not read ``topic`` (check the broker's ACL).
    * - ``no message``
@@ -106,8 +112,12 @@ Messages you may see
        or it does not publish retained messages (see above).
    * - ``unexpected message``
      - Messages arrived, but none contained ``expect`` (e.g. ``offline``).
+   * - ``message too large (over 64 KiB)``
+     - The topic carries big messages (e.g. images); check another one.
    * - ``invalid reply``
      - Something else than an MQTT broker answers on that port (e.g.
        MQTT over WebSockets, which kinomi does not speak).
-   * - ``connection refused``, ``timeout``, ``TLS ...``
-     - The broker is not reachable, or its certificate is not valid.
+   * - ``connection refused``, ``connection closed``, ``timeout``,
+       ``host not found``, ``TLS ...``
+     - The broker is not reachable, closed the connection, or its
+       certificate is not valid.

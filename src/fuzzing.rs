@@ -218,17 +218,14 @@ pub fn ntp(data: &[u8]) {
         // second rounds up to the next one.
         for t in [reply.receive, reply.transmit] {
             assert!(
-                (t.div_euclid(1000) - now).abs() <= (1 << 31) + 1,
+                (t.div_euclid(1_000_000) - now).abs() <= (1 << 31) + 1,
                 "{t} {now}"
             );
         }
     }
-    let _ = crate::ntp::offset_ms(now, now, now, now);
+    let _ = crate::ntp::offset(now, now, now, now);
 }
 
-/// What a mail server sends: SMTP replies (`smtp` notifier, STARTTLS of
-/// `tcp` monitors) one after the other as the client takes them from its
-/// buffer, and the same bytes as IMAP and POP3 lines (STARTTLS).
 /// MQTT packets from a broker (`mqtt` monitor), and the payload of each
 /// as a `PUBLISH`.
 pub fn mqtt(data: &[u8]) {
@@ -244,6 +241,9 @@ pub fn mqtt(data: &[u8]) {
     }
 }
 
+/// What a mail server sends: SMTP replies (`smtp` notifier, STARTTLS of
+/// `tcp` monitors) one after the other as the client takes them from its
+/// buffer, and the same bytes as IMAP and POP3 lines (STARTTLS).
 pub fn mail_reply(data: &[u8]) {
     use crate::monitors::starttls::{Protocol, classify, take_line};
     use crate::notifiers::smtp::{extensions, take_reply};

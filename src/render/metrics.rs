@@ -97,10 +97,12 @@ pub fn metrics(monitors: &[Monitor], snap: &Snapshot) -> String {
     {
         for (window, value) in [("24h", v.uptime_24h), ("30d", v.uptime_30d)] {
             if let Some(p) = value {
+                // Rounded down, as on the pages: one failed check in 30
+                // days must not show as 1.00000.
+                let ratio = (p / 100.0 * 1e5).floor() / 1e5;
                 uptime.push(format!(
-                    "{{monitor=\"{}\",window=\"{window}\"}} {:.5}",
-                    label(&m.id),
-                    p / 100.0
+                    "{{monitor=\"{}\",window=\"{window}\"}} {ratio:.5}",
+                    label(&m.id)
                 ));
             }
         }

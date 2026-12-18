@@ -4,6 +4,7 @@
 //! group, which is killed when the program ends or times out.
 
 use std::fs;
+use std::io;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -202,14 +203,43 @@ fn private_group(uid: u32, passwd: &str, group: &str) -> Option<u32> {
         .then_some(gid)
 }
 
-/// Process groups of the programs running now, killed when kinomi stops.
-static RUNNING: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+/// The programs running now (their process groups), killed when kinomi
+/// stops; after that, no program is started any more.
+struct Running {
+    groups: Vec<i32>,
+    stopping: bool,
+}
+
+static RUNNING: Mutex<Running> = Mutex::new(Running {
+    groups: Vec::new(),
+    stopping: false,
+});
+
+fn running() -> std::sync::MutexGuard<'static, Running> {
+    RUNNING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Start `command` and register its process group, both under one lock:
+/// [`kill_running`] either sees the program or it never starts.
+pub fn spawn(command: &mut Command) -> io::Result<Child> {
+    let mut running = running();
+    if running.stopping {
+        return Err(io::Error::other("kinomi is stopping"));
+    }
+    let child = command.spawn()?;
+    if let Ok(pid) = i32::try_from(child.id()) {
+        running.groups.push(pid);
+    }
+    Ok(child)
+}
 
 /// Kill every program that is still running (at shutdown): they are in
-/// their own process groups, so they would not get kinomi's signal.
+/// their own process groups, so they would not get kinomi's signal. No
+/// program starts after this.
 pub fn kill_running() {
-    let running = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
-    for pid in running.iter().filter_map(|p| Pid::from_raw(*p)) {
+    let mut running = running();
+    running.stopping = true;
+    for pid in running.groups.iter().filter_map(|p| Pid::from_raw(*p)) {
         let _ = rustix::process::kill_process_group(pid, Signal::KILL);
     }
 }
@@ -218,14 +248,12 @@ pub fn kill_running() {
 /// group is killed afterwards, and at the timeout the program and its whole
 /// group are. Both are killed before the program is reaped, so its ID
 /// cannot have been reused by then. `None`: timed out (or the program
-/// could not be stopped; it is then reaped in the background).
+/// could not be stopped; it is then reaped in the background). `child`
+/// comes from [`spawn`].
 pub fn wait(mut child: Child, timeout: Duration) -> Option<ExitStatus> {
     let start = Instant::now();
     let pid = i32::try_from(child.id()).ok().and_then(Pid::from_raw);
     let raw = pid.map(Pid::as_raw_pid);
-    if let Some(raw) = raw {
-        RUNNING.lock().unwrap_or_else(|e| e.into_inner()).push(raw);
-    }
     let exited = |pid: Option<Pid>| match pid {
         // Exited (a zombie, still holding its ID), without reaping it.
         Some(pid) => rustix::process::waitid(
@@ -262,10 +290,7 @@ pub fn wait(mut child: Child, timeout: Duration) -> Option<ExitStatus> {
         }
     }
     if let Some(raw) = raw {
-        RUNNING
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .retain(|p| *p != raw);
+        running().groups.retain(|p| *p != raw);
     }
     if !reapable {
         // Could not be killed (e.g. it changed its user): never block the

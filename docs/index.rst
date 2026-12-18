@@ -27,8 +27,9 @@ What can it do for me?
 * Alert you when your **nightly backup did not run**.
 * Show whether **"the internet is down"** or just the Wi-Fi, on a page
   everyone at home can open.
-* Send alerts to your phone with **ntfy**, **Gotify** or **Telegram**, or
-  to **Discord**, **Slack**, **Mattermost** and anything with a webhook.
+* Send alerts to your phone with **ntfy**, **Gotify**, **Telegram**,
+  **Signal** or **e-mail**, to **Matrix**, **Discord**, **Slack**,
+  **Mattermost**, anything with a webhook, or your own script.
 * Watch **another Raspberry Pi** that watches it back.
 
 .. code-block:: text

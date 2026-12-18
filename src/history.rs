@@ -219,9 +219,11 @@ impl History {
     }
 
     fn add(&mut self, time: i64, bucket: &Bucket) {
+        // The last event processed, not the latest time: after a clock
+        // that was far ahead for a while is right again, the events from
+        // then on must still be replayed after a restart.
         match self.covered_until {
             Some(c) if time == c => self.covered_events = self.covered_events.saturating_add(1),
-            Some(c) if time < c => {}
             _ => {
                 self.covered_until = Some(time);
                 self.covered_events = 1;
@@ -245,24 +247,42 @@ impl History {
         }
     }
 
-    /// Drop buckets that are too old relative to `now`.
+    /// Drop buckets that are too old relative to `now`, but never more
+    /// than leaves the number the history keeps: one result with a clock
+    /// far ahead (a bad real-time clock, a wrong NTP answer) must not wipe
+    /// the history.
     pub fn prune(&mut self, now: i64) {
-        let oldest_hour = now.div_euclid(3600) - HOURLY_KEEP_HOURS;
-        self.hourly = self.hourly.split_off(&oldest_hour);
-        let oldest_day = now.div_euclid(86400) - self.history_days;
-        self.daily = self.daily.split_off(&oldest_day);
+        fn trim(buckets: &mut BTreeMap<i64, Bucket>, oldest: i64, keep: i64) {
+            let keep = usize::try_from(keep).unwrap_or(usize::MAX);
+            while buckets.len() > keep
+                && buckets.first_key_value().is_some_and(|(k, _)| *k < oldest)
+            {
+                buckets.pop_first();
+            }
+        }
+        trim(
+            &mut self.hourly,
+            now.div_euclid(3600) - HOURLY_KEEP_HOURS,
+            HOURLY_KEEP_HOURS,
+        );
+        trim(
+            &mut self.daily,
+            now.div_euclid(86400) - self.history_days,
+            self.history_days,
+        );
     }
 
-    /// Totals over the last `hours` hours, including the current one.
+    /// Totals over the last `hours` hours, including the current one (not
+    /// results from a clock that was ahead).
     pub fn last_hours(&self, now: i64, hours: i64) -> Bucket {
-        let first = now.div_euclid(3600) - hours + 1;
-        sum(self.hourly.range(first..))
+        let current = now.div_euclid(3600);
+        sum(self.hourly.range(current - hours + 1..=current))
     }
 
     /// Totals over the last `days` days, including today.
     pub fn last_days(&self, now: i64, days: i64) -> Bucket {
-        let first = now.div_euclid(86400) - days + 1;
-        sum(self.daily.range(first..))
+        let today = now.div_euclid(86400);
+        sum(self.daily.range(today - days + 1..=today))
     }
 
     /// Restore a parsed state file (see storage::statefile).
@@ -351,15 +371,39 @@ mod tests {
         h.record_check(T - 25 * 3600, LogResult::Down, None, "x", None);
         h.record_check(T - 3600, LogResult::Up, None, "x", None);
         h.record_check(T, LogResult::Up, None, "x", None);
-        // 40 days ago is beyond the 30 day history; yesterday and today remain.
-        assert_eq!(h.daily.len(), 2);
+        // 40 days ago is beyond the 30 day history: not counted, and
+        // dropped once the history has 30 days of its own.
         assert_eq!(h.last_days(T, 30).down, 1);
-        // 25 h ago is outside the last 24 h, but kept for 48 h.
+        for day in 1..=30 {
+            h.record_check(T + day * 86400, LogResult::Up, None, "x", None);
+        }
+        // Today and the 30 days before it, as before.
+        assert_eq!(h.daily.len(), 31);
+        assert!(
+            h.daily
+                .keys()
+                .all(|d| *d > (T - 40 * 86400).div_euclid(86400))
+        );
+        // 25 h ago is outside the last 24 h.
         assert_eq!(h.last_hours(T, 24).down, 0);
         assert_eq!(h.last_hours(T, 24).up, 2);
-        assert_eq!(h.hourly.len(), 3);
-        h.prune(T + 30 * 3600);
-        assert_eq!(h.hourly.len(), 2);
+    }
+
+    #[test]
+    fn a_clock_far_ahead_does_not_wipe_the_history() {
+        let mut h = History::new(50, 400);
+        for day in 0..300 {
+            h.record_check(T - day * 86400, LogResult::Up, None, "x", None);
+        }
+        // One result two years ahead, then the clock is right again.
+        h.record_check(T + 730 * 86400, LogResult::Down, None, "x", None);
+        assert_eq!(h.daily.len(), 301);
+        h.record_check(T + 60, LogResult::Up, None, "x", None);
+        // The windows ignore the result from the future ...
+        assert_eq!(h.last_days(T + 60, 30).down, 0);
+        assert_eq!(h.last_days(T + 60, 30).up, 31);
+        // ... and replay continues after the last result processed.
+        assert_eq!(h.covered_until, Some(T + 60));
     }
 
     #[test]

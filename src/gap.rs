@@ -47,7 +47,8 @@ pub fn last_run(log_dir: &Path) -> Option<LastRun> {
     days.iter().find_map(|(_, path)| last_entry(path))
 }
 
-/// The last complete line of a log file, from its last 8 KiB.
+/// The last readable line of a log file, from its last 8 KiB (a line cut
+/// off by a power cut is skipped).
 fn last_entry(path: &Path) -> Option<LastRun> {
     const TAIL: u64 = 8192;
     let mut file = File::open(path).ok()?;
@@ -56,7 +57,7 @@ fn last_entry(path: &Path) -> Option<LastRun> {
     let mut tail = Vec::new();
     file.take(TAIL).read_to_end(&mut tail).ok()?;
     let text = String::from_utf8_lossy(&tail);
-    parse_entry(text.lines().rev().find(|l| !l.trim().is_empty())?)
+    text.lines().rev().find_map(parse_entry)
 }
 
 /// `2026-12-04T03:12:00Z event=STOP` and the like (SPEC.md §7.1).
@@ -180,6 +181,18 @@ mod tests {
             Some(LastRun {
                 time: clock::parse_rfc3339("2026-12-04T03:12:00Z").unwrap(),
                 stopped: true
+            })
+        );
+        // A last line cut off by a power cut: the line before counts.
+        dir.write(
+            "2026-12-05.log",
+            "2026-12-05T08:00:00Z monitor=a result=UP msg=\"ok\"\n2026-12-05T08:0",
+        );
+        assert_eq!(
+            last_run(dir.path()),
+            Some(LastRun {
+                time: clock::parse_rfc3339("2026-12-05T08:00:00Z").unwrap(),
+                stopped: false
             })
         );
         assert_eq!(parse_entry("garbage"), None);

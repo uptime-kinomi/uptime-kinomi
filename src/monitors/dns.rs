@@ -135,13 +135,51 @@ fn parse_server(text: &str) -> Option<SocketAddr> {
     })
 }
 
-/// First `nameserver` of /etc/resolv.conf.
+/// First usable `nameserver` of /etc/resolv.conf.
 fn system_resolver() -> Option<SocketAddr> {
     let text = fs::read_to_string("/etc/resolv.conf").ok()?;
+    first_nameserver(&text, &|name| {
+        fs::read_to_string(format!("/sys/class/net/{name}/ifindex"))
+            .ok()?
+            .trim()
+            .parse()
+            .ok()
+    })
+}
+
+/// The first `nameserver` of resolv.conf `text`. A link-local IPv6 address
+/// keeps its interface (`fe80::1%wlan0`, as NetworkManager writes it):
+/// without it the kernel refuses the address. `index` looks up an
+/// interface's number; an entry whose interface is unknown is skipped.
+fn first_nameserver(text: &str, index: &dyn Fn(&str) -> Option<u32>) -> Option<SocketAddr> {
     text.lines()
         .filter_map(|line| line.trim().strip_prefix("nameserver"))
-        .filter_map(|rest| rest.trim().split('%').next()?.parse::<IpAddr>().ok())
-        .map(|ip| SocketAddr::new(ip, 53))
+        .filter_map(|rest| {
+            let entry = rest.split_whitespace().next()?;
+            let (ip, scope) = match entry.split_once('%') {
+                Some((ip, scope)) => (ip, Some(scope)),
+                None => (entry, None),
+            };
+            let ip: IpAddr = ip.parse().ok()?;
+            match (ip, scope) {
+                (IpAddr::V6(v6), Some(scope)) => {
+                    let id = match scope.parse::<u32>() {
+                        Ok(id) => id,
+                        Err(_)
+                            if scope
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || b"-_.@".contains(&b))
+                                && !scope.starts_with('.') =>
+                        {
+                            index(scope)?
+                        }
+                        Err(_) => return None,
+                    };
+                    Some(SocketAddr::V6(std::net::SocketAddrV6::new(v6, 53, 0, id)))
+                }
+                (ip, _) => Some(SocketAddr::new(ip, 53)),
+            }
+        })
         .next()
 }
 
@@ -443,6 +481,27 @@ pub(crate) fn parse_response(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nameservers_from_resolv_conf() {
+        let index = |name: &str| (name == "wlan0").then_some(3);
+        let first = |text: &str| first_nameserver(text, &index);
+        assert_eq!(
+            first("# x\nsearch lan\nnameserver 192.168.1.1\nnameserver 9.9.9.9\n"),
+            Some("192.168.1.1:53".parse().unwrap())
+        );
+        // Link-local with its interface; unknown interfaces are skipped.
+        assert_eq!(
+            first("nameserver fe80::1%eth9\nnameserver fe80::1%wlan0\n"),
+            Some("[fe80::1%3]:53".parse().unwrap())
+        );
+        assert_eq!(
+            first("nameserver fe80::1%2\n"),
+            Some("[fe80::1%2]:53".parse().unwrap())
+        );
+        assert_eq!(first("nameserver fe80::1%../x\n"), None);
+        assert_eq!(first("nameserver nonsense\n"), None);
+    }
     use crate::monitors::Status;
     use std::thread;
 

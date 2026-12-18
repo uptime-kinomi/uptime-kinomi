@@ -57,7 +57,7 @@ pub fn parse(id: &str, text: &str, monitors: &[Monitor], p: &mut FileProblems) -
     let raw: PageFile = match toml::from_str(text) {
         Ok(raw) => raw,
         Err(e) => {
-            p.error(e.to_string());
+            p.error(crate::config::toml_error(text, &e));
             return None;
         }
     };

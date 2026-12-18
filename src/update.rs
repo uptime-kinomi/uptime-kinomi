@@ -8,7 +8,7 @@
 use std::fmt;
 use std::fs;
 use std::io::{self, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
@@ -339,7 +339,7 @@ impl TempFile {
         let path = dir.join(format!(".uptime-kinomi.update-{}", std::process::id()));
         // A leftover from a crashed update with the same PID is ours to remove.
         let _ = fs::remove_file(&path);
-        fs::OpenOptions::new()
+        let file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o755)
@@ -350,7 +350,17 @@ impl TempFile {
                     dir.display()
                 ))
             })?;
-        Ok(TempFile { path })
+        let temp = TempFile { path };
+        // The mode of open() is reduced by the umask (027 would make a
+        // root-owned binary unusable for the service user): set it exactly.
+        file.set_permissions(fs::Permissions::from_mode(0o755))
+            .map_err(|e| {
+                err(format!(
+                    "cannot set the mode of {}: {e}",
+                    temp.path.display()
+                ))
+            })?;
+        Ok(temp)
     }
 }
 
@@ -486,6 +496,11 @@ fn replace(exe: &Path, new: TempFile) -> Result<(), Error> {
         fs::copy(exe, &backup).map_err(fail)?;
     }
     fs::rename(&new.path, exe).map_err(fail)?;
+    // The rename is only durable once the directory is (power cut right
+    // after an update).
+    if let Some(dir) = exe.parent() {
+        let _ = fs::File::open(dir).and_then(|d| d.sync_all());
+    }
     Ok(())
 }
 
@@ -658,6 +673,11 @@ mod tests {
         let dir = TestDir::new("replace");
         let exe = dir.script("uptime-kinomi", "echo 'uptime-kinomi 1.0.0 (t)'");
         let temp = TempFile::create(&exe).unwrap();
+        // Exactly 0755, whatever the umask.
+        assert_eq!(
+            fs::metadata(&temp.path).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
         fs::write(&temp.path, "#!/bin/sh\necho 'uptime-kinomi 2.0.0 (t)'\n").unwrap();
         let temp_path = temp.path.clone();
         replace(&exe, temp).unwrap();

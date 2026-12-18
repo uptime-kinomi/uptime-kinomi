@@ -4,8 +4,10 @@ Signal
 A ``signal`` notifier sends Signal messages to people or groups. Signal
 has no public interface for programs, so a helper does the Signal part:
 `signal-cli-rest-api <https://github.com/bbernhard/signal-cli-rest-api>`_,
-which runs in Docker on the same Pi (a Pi 2 or newer; Docker does not
-run on a Pi 1 or Zero). kinomi hands it each message. Available since kinomi 1.6.
+which runs in Docker on the same Pi or another machine (there are
+images for 32- and 64-bit ARM, so a Pi 2, 3, 4, 5 or Zero 2 W; not a
+Pi 1 or Zero). kinomi hands it each message. Available since kinomi
+1.6.
 
 .. literalinclude:: /examples/catalog/notifications/signal.toml
    :language: toml
@@ -27,6 +29,11 @@ Setting it up
         -v $HOME/.local/share/signal-api:/home/.local/share/signal-cli \
         -e MODE=native bbernhard/signal-cli-rest-api
 
+   On 32-bit ARM, ``native`` falls back to ``normal``, which starts
+   signal-cli (Java) for every message: many seconds on a Pi, possibly
+   more than kinomi's 15 s per attempt. ``MODE=json-rpc`` keeps it
+   running and answers at once, but needs more memory; see the server's
+   documentation.
 3. Link it: open ``http://127.0.0.1:8080/v1/qrcodelink?device_name=kinomi``
    on the Pi (or through an SSH tunnel) and scan the QR code in Signal
    on your phone (*Settings*, *Linked devices*). Or register a number of

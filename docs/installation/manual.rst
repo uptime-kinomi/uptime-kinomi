@@ -133,7 +133,7 @@ Now let kinomi check the configuration:
    log dir:    /home/pi/.local/state/uptime-kinomi/log
    output dir: /run/user/1000/uptime-kinomi/www
    monitors:   1
-     website                  http  every    1m  https://www.example.org/
+     website                  http    every    1m  https://www.example.org/
    pages:      1 (home)
    notifiers:  0
    incidents:  0

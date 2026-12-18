@@ -276,6 +276,8 @@ Security requirements:
   decompression bombs: `Accept-Encoding: identity`).
 - Only the *fact* of a keyword match is recorded, never body content.
 - Redirect targets must be `http(s)://`. A redirect from `https` to `http` fails the check.
+  Only 301, 302, 303, 307 and 308 are followed (other 3xx are rated like
+  any status); a relative `Location` is resolved as in RFC 3986 §5.2.
 - Credentials (`basic_auth_*`) and custom `headers` are only sent to the
   origin (scheme, host, port) of `url`. A redirect to another origin gets
   neither.
@@ -925,7 +927,7 @@ expect_hex = "2b 06 01 02 01 01 03 00 43"
 - `send` and `send_hex`, `expect` and `expect_hex` exclude each other.
   `send`/`expect` are the UTF-8 bytes of the string (TOML escapes such as
   `"\r\n"` and `"\u0000"` work); `*_hex` are pairs of hex digits,
-  optionally separated by spaces.
+  optionally separated by whitespace (also line breaks).
 - One connected socket per check to the first address of `host`, so only
   datagrams from that address and port count, and an ICMP "port
   unreachable" ends the check at once (`connection refused`).
@@ -941,7 +943,7 @@ expect_hex = "2b 06 01 02 01 01 03 00 43"
 | Result | `msg` |
 |---|---|
 | UP | `reply received` (without `expect`), `reply ok` (with `expect`) |
-| FAIL | `unexpected reply` (without the `expect` bytes), `timeout` (no reply), `connection refused` (the port is closed), `host not found`, `host unreachable`, `network unreachable` |
+| FAIL | `unexpected reply` (without the `expect` bytes), `timeout` (no reply), `connection refused` (the port is closed), `host not found`, `host unreachable`, `network unreachable`, `connection failed` |
 
 - Compatibility: a new monitor type, a 1.x minor release (§16).
 
@@ -954,18 +956,24 @@ host = "192.168.1.5"      # IP or host name
 port = 1883               # default 1883, with tls = true 8883
 tls = false               # default; true: TLS from the first byte, certificate checks as for tcp (§4.4)
 # tls_verify, tls_expiry_warn, tls_expiry_fail: as for tcp, only with tls = true
-username = "kinomi"       # optional, together with password or password_file
+username = "kinomi"       # optional (1-256 bytes), together with password or password_file
 password_file = "secrets/mqtt.password"
-topic = "zigbee2mqtt/bridge/state"   # optional: wait for a message on this topic (wildcards allowed)
+topic = "zigbee2mqtt/bridge/state"   # optional (1-256 bytes): wait for a message on this topic (wildcards + and # allowed)
 expect = "online"         # optional, needs topic: the message must contain these bytes (1-256)
 ```
 
 - kinomi's own small MQTT 3.1.1 client (no new dependency; brokers for
   MQTT 5 accept 3.1.1): `CONNECT` with a clean session, a random client
-  ID (`kinomi-` and 8 hex digits) and the optional login, then
+  ID (`kinomi` and 8 hex digits) and the optional login, then
   `CONNACK`; with `topic`, `SUBSCRIBE` with QoS 0 and the messages
-  until one fits; then `DISCONNECT`. All within `timeout`; TLS is the
-  hand-driven rustls of §4.4.
+  until one fits; then `DISCONNECT` (with 200 ms of its own after a wait
+  that used up `timeout`). All within `timeout`; TLS is the hand-driven
+  rustls of §4.4. The keep-alive is `timeout` + 30 s (at least 60 s), so
+  the broker never drops the client during a check.
+- `topic` is checked like a topic filter: `+` and `#` only as whole
+  levels, `#` only at the end (`check-config` error otherwise).
+- The latency is the time until `CONNACK`, also with `topic`: waiting
+  for a message on a quiet topic is not the broker being slow.
 - With `topic`, the check waits for a message: a **retained** message
   (a device's last state, e.g. `online`) arrives at once; otherwise the
   next one published within `timeout`. Without `expect` the first
@@ -980,7 +988,7 @@ expect = "online"         # optional, needs topic: the message must contain thes
 | Result | `msg` |
 |---|---|
 | UP | `connected`, `TLS ok, connected` (with certificate expiry rating as for `tcp`), `message received` (with `topic`), `message ok` (with `expect`) |
-| FAIL | `MQTT: bad user name or password`, `MQTT: not authorized`, `MQTT: server unavailable`, `MQTT: client ID refused`, `MQTT: protocol version refused`, `MQTT: subscription refused`, `no message` (nothing on `topic` within `timeout`), `unexpected message` (messages, but none with `expect`), `message too large (over 64 KiB)`, `invalid reply` (not MQTT), `connection refused`, `connection closed`, `timeout`, the TLS classes of §4.4 |
+| FAIL | `MQTT: bad user name or password`, `MQTT: not authorized`, `MQTT: server unavailable`, `MQTT: client ID refused`, `MQTT: protocol version refused`, `MQTT: subscription refused`, `no message` (nothing on `topic` within `timeout`), `unexpected message` (messages, but none with `expect`), `message too large (over 64 KiB)`, `invalid reply` (not MQTT), `connection refused`, `connection closed`, `connection failed`, `host not found`, `host unreachable`, `network unreachable`, `timeout`, the TLS classes of §4.4 |
 
 - Compatibility: a new monitor type, a 1.x minor release (§16).
 
@@ -992,7 +1000,7 @@ type = "system"
 check = "disk"            # disk | memory | temperature | load
 path = "/"                # disk only: any path on the file system (default "/")
 zone = 0                  # temperature only: /sys/class/thermal/thermal_zone{zone} (default 0)
-warn = "20%"              # see below; "0%" or 0: off
+warn = "20%"              # see below; "0%" (disk, memory) or 0 (temperature, load): off
 fail = "10%"
 ```
 
@@ -1008,12 +1016,16 @@ history and notifications.
 | `load` | the 5-minute load average of `/proc/loadavg`, per CPU | per CPU above, a number (`2.0`, off) | `load 0.42 (4 CPUs)` |
 
 - Beyond `fail`: FAIL; beyond `warn`: WARN; else UP, all with the
-  message above. Sizes are in decimal units (1 GB = 10⁹ bytes).
+  message above. Sizes are in decimal units (1 GB = 10⁹ bytes);
+  percentages are rounded down, so the message never shows a value that
+  seems to meet a limit it missed. The latency is the time of the read.
 - `path`, `zone` only with their `check`; `path` must be absolute.
   `check-config` warns if the temperature sensor does not exist on the
   machine it runs on.
 - `statvfs` can hang on a dead network file system: it runs in a thread
-  and the check fails with `timeout` after `timeout`.
+  and the check fails with `timeout` after `timeout`; while that read is
+  still stuck, the next checks fail with `timeout` at once instead of
+  starting another thread.
 - Errors: `path not found`, `permission denied`, `no temperature
   sensor`, `cannot read`, `timeout`.
 - Compatibility: a new monitor type, a 1.x minor release (§16).
@@ -1033,8 +1045,11 @@ No notifications during `MAINTENANCE`, except `up` from a push (§14.2). Notific
 skipped by the queue (§6). They are sent one after the other by a dedicated
 thread, each request with a 15 s timeout (an `smtp` conversation: 30 s; a
 `command` notifier: its `timeout`), with up to 3 attempts (retries after
-5 s and 30 s; not after an e-mail that reached some of its recipients,
-§5.3). Every result is logged:
+5 s and 30 s). No retry after an answer that will not change (HTTP 4xx
+other than 408 and 429: a wrong token, an unknown room), nor after an
+e-mail that reached some of its recipients or whose end the server did
+not confirm (§5.3): it may have arrived. When kinomi stops, the queued
+messages are still sent, one attempt each, for up to 20 s. Every result is logged:
 
 ```
 2026-10-22T14:05:11Z event=NOTIFY monitor=blog notifier=phone kind=down ok=true
@@ -1085,7 +1100,7 @@ format = "json"        # json (default) | discord | slack (also Mattermost, Rock
 ```
 `format = "json"` sends
 `{"event","monitor","name","detail","time","down_for_s","text"}`
-(`time` in UTC RFC 3339, `down_for_s` only for `up` and `reminder`);
+(`time` in UTC RFC 3339, `down_for_s` only for `up`, `reminder` and `gap`);
 `discord` sends `{"content"}`, `slack` sends `{"text"}`. The webhook URL is
 often the secret itself (Discord, Slack): keep the file private, or use
 `url_file`.
@@ -1226,7 +1241,7 @@ timeout = "15s"                  # default 15 s, 1 s to 60 s
 config_version = 1
 type = "matrix"
 [matrix]
-homeserver = "https://matrix.example.org"
+homeserver = "https://matrix.example.org"   # the client-server API base URL (no .well-known lookup)
 room_id = "!AbCdEfGhIjKlMnOp:example.org"   # the room ID, not its #address
 access_token_file = "secrets/matrix.token"  # or access_token = "..."
 ```
@@ -1238,6 +1253,10 @@ access_token_file = "secrets/matrix.token"  # or access_token = "..."
   a retry after a lost answer is not shown twice.
 - The account needs to be in the room (invite it, then accept). In an
   encrypted room the messages arrive unencrypted (clients mark them).
+- The documentation gets the token by a password login (`/login`): a
+  token copied from a client may be short-lived (OAuth sessions of the
+  Matrix Authentication Service).
+- Compatibility: a new notifier type, a 1.x minor release (§16).
 - Errors: the HTTP classes of webhooks (`HTTP 401`: token wrong or
   revoked, `HTTP 403`: not in the room).
 
@@ -1259,6 +1278,7 @@ recipients = ["+491709876543", "group.dGVzdA=="]   # 1-20: numbers, groups, UUID
   UUID.
 - The REST server has no login: it should only listen on the same
   machine or a trusted network.
+- Compatibility: a new notifier type, a 1.x minor release (§16).
 
 Services that kinomi does not speak itself (e.g. Pushover) work with a
 `command` notifier and a short script; the documentation shows one for
@@ -1340,8 +1360,16 @@ All timestamps stored are **UTC, RFC 3339, second precision**.
   control characters replaced by `?`.
 - Writes are buffered and flushed (with fsync) every `flush_interval` and on
   shutdown (SIGTERM/SIGINT) to reduce SD card wear.
-- Files older than `log_retention` (whole days) are deleted at the first
-  flush after startup and then after each midnight UTC.
+- Files older than `log_retention` (whole days) are deleted after each
+  midnight UTC, and at the first flush after startup if the newest log
+  file is from the day before or today. Only when the date moved on by
+  exactly one day: a clock that is far ahead for a moment (a bad
+  real-time clock, a wrong NTP answer) deletes nothing; after a longer
+  pause the cleanup comes a day later.
+- A write that fails part-way (disk full) is taken back (the file is cut
+  to its previous length), so the next attempt does not write lines
+  twice; a line cut off by a power cut gets its line end before new
+  lines are added.
 
 ### 7.2 State files (derived, human-readable)
 - One TOML file per monitor: `{data_dir}/state/{monitor}.toml`, written every
@@ -1390,6 +1418,14 @@ changes = [
   feed, §8.7).
 - At startup, kinomi loads state files and **replays log lines after
   `covered_until`** (and the events of that second beyond `covered_events`).
+  `covered_until` is the time of the last event processed, not the latest
+  time seen: after a clock that was far ahead for a while is right again,
+  the events from then on are still replayed (the few events from the
+  wrong time may then count twice).
+- The hourly and daily totals are pruned by age only down to the number
+  they keep (48 hours, `history_retention` days), and the 24 h and 30 d
+  windows ignore totals in the future: a result with a clock far ahead
+  cannot wipe the history.
 - `uptime-kinomi rebuild-state` regenerates all state files from the logs
   (limited to what `log_retention` still holds). Deleting the state directory
   is safe for everything within the log retention; daily totals older than

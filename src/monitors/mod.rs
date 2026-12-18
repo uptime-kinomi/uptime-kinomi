@@ -223,7 +223,7 @@ pub fn parse(id: &str, text: &str, ctx: &Context, p: &mut FileProblems) -> Optio
     let raw: MonitorFile = match toml::from_str(text) {
         Ok(raw) => raw,
         Err(e) => {
-            p.error(e.to_string());
+            p.error(crate::config::toml_error(text, &e));
             return None;
         }
     };
@@ -366,6 +366,13 @@ pub fn parse(id: &str, text: &str, ctx: &Context, p: &mut FileProblems) -> Optio
     if p.has_errors() {
         return None;
     }
+    let resend_interval = raw.resend_interval.unwrap_or(Dur::secs(0)).0;
+    if !resend_interval.is_zero() && resend_interval < Duration::from_secs(60) {
+        p.warning(
+            "resend_interval below 1m: a reminder that often per DOWN monitor floods the \
+             notifiers (\"0s\": no reminders)",
+        );
+    }
     Some(Monitor {
         id: id.to_string(),
         kind: raw.kind,
@@ -375,7 +382,7 @@ pub fn parse(id: &str, text: &str, ctx: &Context, p: &mut FileProblems) -> Optio
         timeout: timeout.0,
         retries,
         notifications,
-        resend_interval: raw.resend_interval.unwrap_or(Dur::secs(0)).0,
+        resend_interval,
         enabled: raw.enabled.unwrap_or(true),
         tags: raw.tags,
         check,
@@ -540,7 +547,36 @@ pub fn is_valid_host(host: &str) -> bool {
 
 /// Find `needle` in `haystack` (bodies are bounded, so the naive search is fine).
 pub fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
-    needle.is_empty() || haystack.windows(needle.len()).any(|w| w == needle)
+    // Knuth-Morris-Pratt: linear in both, so a hostile body of `aaa...`
+    // against a keyword `aaa...b` costs no more than any other (the naive
+    // search needs up to body x keyword comparisons, slow on a Pi 1).
+    if needle.is_empty() {
+        return true;
+    }
+    let mut fail = vec![0usize; needle.len()];
+    let mut k = 0;
+    for i in 1..needle.len() {
+        while k > 0 && needle[i] != needle[k] {
+            k = fail[k - 1];
+        }
+        if needle[i] == needle[k] {
+            k += 1;
+        }
+        fail[i] = k;
+    }
+    let mut matched = 0;
+    for &b in haystack {
+        while matched > 0 && b != needle[matched] {
+            matched = fail[matched - 1];
+        }
+        if b == needle[matched] {
+            matched += 1;
+            if matched == needle.len() {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 #[cfg(test)]
@@ -719,5 +755,23 @@ mod tests {
         assert!(!contains_bytes(b"hello", b"world"));
         assert!(contains_bytes(b"", b""));
         assert!(!contains_bytes(b"ab", b"abc"));
+        assert!(contains_bytes(b"aaab", b"aab"));
+        assert!(contains_bytes(b"abababca", b"ababca"));
+        assert!(!contains_bytes(b"abababcb", b"ababca"));
+        // Same answers as the naive search.
+        let naive = |h: &[u8], n: &[u8]| n.is_empty() || h.windows(n.len()).any(|w| w == n);
+        let text = b"abaabbabbaababbbaaababaabbbaba";
+        for start in 0..text.len() {
+            for end in start..=text.len().min(start + 7) {
+                let needle = &text[start..end];
+                for hay in [&text[..], b"aabbaabb", b"", b"bbbb"] {
+                    assert_eq!(
+                        contains_bytes(hay, needle),
+                        naive(hay, needle),
+                        "{needle:?}"
+                    );
+                }
+            }
+        }
     }
 }

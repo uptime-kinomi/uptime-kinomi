@@ -48,8 +48,9 @@ pub fn build(file: UdpFile, timeout: Duration, p: &mut FileProblems) -> Option<U
     if file.port == 0 {
         p.error("udp.port must be between 1 and 65535");
     }
+    let given = file.send.is_some() || file.send_hex.is_some();
     let request = bytes("send", file.send, file.send_hex, MAX_SEND_BYTES, p);
-    if request.is_none() && !p.has_errors() {
+    if !given {
         p.error("udp needs send or send_hex: the request to send");
     }
     let expect = bytes("expect", file.expect, file.expect_hex, MAX_EXPECT_BYTES, p);
@@ -103,6 +104,10 @@ pub fn parse_hex(text: &str) -> Option<Vec<u8>> {
             return None;
         }
         for pair in group.as_bytes().chunks(2) {
+            // Only hex digits: from_str_radix would also take a sign.
+            if !pair.iter().all(u8::is_ascii_hexdigit) {
+                return None;
+            }
             let digits = std::str::from_utf8(pair).ok()?;
             out.push(u8::from_str_radix(digits, 16).ok()?);
         }
@@ -293,6 +298,7 @@ mod tests {
         assert_eq!(parse_hex("0 01"), None);
         assert_eq!(parse_hex("0g"), None);
         assert_eq!(parse_hex("0x01"), None);
+        assert_eq!(parse_hex("+f +a"), None);
         assert_eq!(parse_hex("é0"), None);
     }
 
@@ -311,6 +317,7 @@ mod tests {
         assert!(errors("host = \"a\"\nport = 1\nsend_hex = \"00\"\nexpect = \"x\"").is_empty());
         for (table, error) in [
             ("host = \"a\"\nport = 1", "needs send or send_hex"),
+            ("host = \"a b\"\nport = 1", "needs send or send_hex"),
             (
                 "host = \"a\"\nport = 0\nsend = \"x\"",
                 "between 1 and 65535",

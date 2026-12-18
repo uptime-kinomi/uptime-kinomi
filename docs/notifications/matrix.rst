@@ -19,15 +19,32 @@ Setting it up
    existing one, and accept the invitation.
 3. The room ID: room settings, *Advanced*, "Internal room ID"
    (``!...``). The address (``#room:example.org``) does not work.
-4. The access token: as kinomi's account in Element, *All settings*,
-   *Help & About*, *Access Token*. Store it in a file, then **do not log
-   out** of that session (logging out revokes the token; close the
-   browser tab instead):
+4. The homeserver's address for programs: in Element, *All settings*,
+   *Help & About*, *Advanced*, "Homeserver" (for matrix.org:
+   ``https://matrix-client.matrix.org``). It can differ from the domain in
+   the account name, and kinomi does not look it up by itself.
+5. An access token of its own for kinomi, with a login by password (the
+   token that Element shows in its settings belongs to Element's session
+   and may expire after minutes, e.g. on matrix.org). Enter kinomi's
+   account name and password when asked:
+
+   .. code-block:: sh
+
+      read -p 'user: ' u; read -s -p 'password: ' p; echo
+      printf '{"type":"m.login.password","identifier":{"type":"m.id.user","user":"%s"},"password":"%s","initial_device_display_name":"uptime-kinomi"}' "$u" "$p" |
+        curl -s -X POST -H 'Content-Type: application/json' --data-binary @- \
+          https://matrix-client.matrix.org/_matrix/client/v3/login
+
+   (Type a ``\`` before any ``"`` or ``\`` in the password.) The answer
+   contains ``"access_token":"..."``. Store the token in a file:
 
    .. code-block:: sh
 
       echo 'syt_...' > ~/.config/uptime-kinomi/secrets/matrix.token
       chmod 600 ~/.config/uptime-kinomi/secrets/matrix.token
+
+   It stays valid until that session ("uptime-kinomi" in the account's
+   list of sessions) is logged out.
 
 The messages are normal text messages, so everyone in the room gets a
 notification as for any message.
@@ -48,7 +65,8 @@ Keys
      - Meaning
    * - ``homeserver``
      - (required)
-     - The homeserver's URL, e.g. ``https://matrix.org``.
+     - The homeserver's address for programs (step 4), e.g.
+       ``https://matrix-client.matrix.org``.
    * - ``room_id``
      - (required)
      - ``!...``, see above.

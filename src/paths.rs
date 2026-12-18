@@ -28,9 +28,21 @@ pub type EnvFn<'a> = &'a dyn Fn(&str) -> Option<OsString>;
 /// (only if it exists), `/etc/uptime-kinomi`. A relative `--config-dir` or
 /// `$KINOMI_CONFIG_DIR` is made absolute against the current directory, so
 /// paths resolved against it are absolute too (a command monitor's
-/// ownership check walks up to `/`).
+/// ownership check walks up to `/`); one with `..` is resolved.
 pub fn config_dir(cli: Option<&Path>, env: EnvFn, is_dir: &dyn Fn(&Path) -> bool) -> PathBuf {
-    let absolute = |dir: PathBuf| std::path::absolute(&dir).unwrap_or(dir);
+    let absolute = |dir: PathBuf| {
+        // `..` stays in an absolute path, and paths with `..` are refused
+        // for command programs: resolve it (`../cfg` from a subdirectory).
+        if dir
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+        {
+            if let Ok(real) = std::fs::canonicalize(&dir) {
+                return real;
+            }
+        }
+        std::path::absolute(&dir).unwrap_or(dir)
+    };
     if let Some(dir) = cli {
         return absolute(dir.to_path_buf());
     }
@@ -149,6 +161,24 @@ mod tests {
         let dir = config_dir(Some(Path::new("cli-dir")), &env, &always_dir);
         assert_eq!(dir, cwd.join("cli-dir"));
         assert_eq!(config_dir(None, &env, &always_dir), cwd.join("env-dir"));
+    }
+
+    #[test]
+    fn config_dir_with_parent_components_is_resolved() {
+        let dir = crate::testutil::TestDir::new("config-dotdot");
+        std::fs::create_dir(dir.path().join("sub")).unwrap();
+        let with_dots = dir.path().join("sub/../sub");
+        let env = env_of(&[]);
+        let resolved = config_dir(Some(&with_dots), &env, &always_dir);
+        assert_eq!(
+            resolved,
+            std::fs::canonicalize(dir.path().join("sub")).unwrap()
+        );
+        assert!(
+            !resolved
+                .components()
+                .any(|c| c == std::path::Component::ParentDir)
+        );
     }
 
     #[test]

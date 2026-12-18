@@ -8,7 +8,7 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
-use super::{Context, Json, Message, Target, check_url, json, put_json};
+use super::{Context, Json, Message, Target, check_token, check_url, json, put_json};
 use crate::config::FileProblems;
 use crate::config::secret::Secret;
 use crate::encoding::percent_encode;
@@ -38,6 +38,9 @@ fn is_room_id(id: &str) -> bool {
 
 pub fn build(file: MatrixFile, ctx: &Context, p: &mut FileProblems) -> Option<Matrix> {
     check_url("matrix.homeserver", &file.homeserver, p);
+    if file.homeserver.contains(['?', '#']) {
+        p.error("matrix.homeserver must be the server's base URL, without ? or #");
+    }
     if !is_room_id(&file.room_id) {
         if file.room_id.starts_with('#') {
             p.error(
@@ -58,9 +61,12 @@ pub fn build(file: MatrixFile, ctx: &Context, p: &mut FileProblems) -> Option<Ma
         p.error("matrix needs access_token or access_token_file");
         return None;
     };
-    if !access_token.expose().bytes().all(|b| b.is_ascii_graphic()) {
-        p.error("matrix.access_token must not contain spaces or control characters");
-    }
+    check_token(
+        "matrix.access_token",
+        access_token.expose(),
+        &file.homeserver,
+        p,
+    );
     Some(Matrix {
         homeserver: file.homeserver.trim_end_matches('/').to_string(),
         room_id: file.room_id,

@@ -27,9 +27,9 @@ pub const MAX_PACKET: usize = 64 * 1024;
 const MAX_TOPIC_BYTES: usize = 256;
 const MAX_EXPECT_BYTES: usize = 256;
 const MAX_USERNAME_BYTES: usize = 256;
-/// Seconds; the broker may drop the connection after 1.5 times this
-/// without a packet, far longer than any check.
-const KEEP_ALIVE: u16 = 60;
+/// Grace for the final `DISCONNECT` after a wait that used up the
+/// timeout.
+const DISCONNECT_GRACE: Duration = Duration::from_millis(200);
 
 const CONNECT: u8 = 1;
 const CONNACK: u8 = 2;
@@ -156,6 +156,11 @@ pub fn build(
             p.error(format!(
                 "mqtt.topic must be 1 to {MAX_TOPIC_BYTES} bytes, without NUL"
             ));
+        } else if !is_topic_filter(topic) {
+            p.error(
+                "mqtt.topic: + and # must stand alone between slashes, # only at the end \
+                 (e.g. home/+/state, home/#)",
+            );
         }
     }
     if let Some(expect) = &file.expect {
@@ -243,6 +248,7 @@ impl MqttCheck {
         }
         session.write(&connect_packet(
             &client_id(),
+            keep_alive(self.timeout),
             self.login.as_ref().map(|(u, p)| (u.as_str(), p.expose())),
         ))?;
         let connack = session.packet_starting_with(CONNACK << 4)?;
@@ -258,6 +264,8 @@ impl MqttCheck {
             5 => return Err("MQTT: not authorized"),
             _ => return Err("invalid reply"),
         }
+        // The latency is that of the login: waiting for a message on a
+        // quiet topic is not the broker being slow.
         let latency = start.elapsed();
         let Some(topic) = &self.topic else {
             let _ = session.write(&[DISCONNECT << 4, 0]);
@@ -297,18 +305,42 @@ impl MqttCheck {
                 _ => {}
             }
         };
+        // After a wait that used up the timeout, the goodbye still gets a
+        // moment, so the broker does not log a lost connection.
+        session.deadline = session.deadline.max(Instant::now() + DISCONNECT_GRACE);
         let _ = session.write(&[DISCONNECT << 4, 0]);
-        result.map(|msg| (CheckResult::up(start.elapsed(), msg), not_after))
+        result.map(|msg| (CheckResult::up(latency, msg), not_after))
     }
 }
 
-/// `kinomi-` and 8 random hex digits: two checks never take over each
-/// other's session.
+/// `kinomi` and 8 random hex digits (only characters every broker must
+/// accept): two checks never take over each other's session.
 fn client_id() -> String {
     let mut random = [0u8; 4];
     let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut random);
     let hex: String = random.iter().map(|b| format!("{b:02x}")).collect();
-    format!("kinomi-{hex}")
+    format!("kinomi{hex}")
+}
+
+/// A valid MQTT topic filter: `+` and `#` only as whole levels, `#` only
+/// as the last one.
+fn is_topic_filter(topic: &str) -> bool {
+    let levels: Vec<&str> = topic.split('/').collect();
+    levels.iter().enumerate().all(|(i, level)| {
+        if level.contains('#') {
+            *level == "#" && i == levels.len() - 1
+        } else {
+            !level.contains('+') || *level == "+"
+        }
+    })
+}
+
+/// Seconds of keep-alive: the broker may drop a client after 1.5 times
+/// this without a packet, so it must outlast the whole check.
+fn keep_alive(timeout: Duration) -> u16 {
+    u16::try_from(timeout.as_secs().saturating_add(30))
+        .unwrap_or(u16::MAX)
+        .max(60)
 }
 
 /// A packet with fixed header `first` and `body`.
@@ -337,7 +369,7 @@ fn string(out: &mut Vec<u8>, s: &[u8]) {
 }
 
 /// `CONNECT` for MQTT 3.1.1 with a clean session.
-pub fn connect_packet(client_id: &str, login: Option<(&str, &str)>) -> Vec<u8> {
+pub fn connect_packet(client_id: &str, keep_alive: u16, login: Option<(&str, &str)>) -> Vec<u8> {
     let mut body = Vec::new();
     string(&mut body, b"MQTT");
     body.push(4); // protocol level 3.1.1
@@ -346,7 +378,7 @@ pub fn connect_packet(client_id: &str, login: Option<(&str, &str)>) -> Vec<u8> {
         None => 0x02,
     };
     body.push(flags);
-    body.extend_from_slice(&KEEP_ALIVE.to_be_bytes());
+    body.extend_from_slice(&keep_alive.to_be_bytes());
     string(&mut body, client_id.as_bytes());
     if let Some((user, password)) = login {
         string(&mut body, user.as_bytes());
@@ -637,6 +669,52 @@ mod tests {
         body.extend_from_slice(&[0, 7]);
         body.extend_from_slice(b"ok");
         assert_eq!(publish_payload(0x02, &body), Some(&b"ok"[..]));
+    }
+
+    #[test]
+    fn topic_filters_and_session_details() {
+        for ok in [
+            "a",
+            "a/b",
+            "home/+/state",
+            "home/#",
+            "#",
+            "+",
+            "+/+/x",
+            "$SYS/broker/version",
+        ] {
+            assert!(is_topic_filter(ok), "{ok}");
+        }
+        for bad in ["a/#/b", "a#", "a+", "home/+x/state", "##"] {
+            assert!(!is_topic_filter(bad), "{bad}");
+        }
+        assert_eq!(keep_alive(Duration::from_secs(10)), 60);
+        assert_eq!(keep_alive(Duration::from_secs(120)), 150);
+        assert_eq!(keep_alive(Duration::from_secs(1_000_000)), u16::MAX);
+        let id = client_id();
+        assert!(id.len() == 14 && id.starts_with("kinomi"), "{id}");
+        assert!(id.bytes().all(|b| b.is_ascii_alphanumeric()), "{id}");
+    }
+
+    #[test]
+    fn latency_is_that_of_the_login() {
+        // The message comes late; the latency stays that of CONNACK.
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut chunk = [0u8; 1024];
+            let _ = sock.read(&mut chunk);
+            sock.write_all(&[CONNACK << 4, 2, 0, 0]).unwrap();
+            let _ = sock.read(&mut chunk);
+            sock.write_all(&SUBACK_OK).unwrap();
+            thread::sleep(Duration::from_millis(400));
+            sock.write_all(&publish("t", b"x", false)).unwrap();
+            let _ = sock.read(&mut chunk);
+        });
+        let result = check(port, Some("t"), None).check();
+        assert_eq!(result.msg, "message received");
+        assert!(result.latency.unwrap() < Duration::from_millis(300));
     }
 
     #[test]

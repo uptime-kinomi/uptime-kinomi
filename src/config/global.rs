@@ -315,7 +315,7 @@ pub fn parse(
     let raw: GlobalFile = match toml::from_str(text) {
         Ok(raw) => raw,
         Err(e) => {
-            problems.error(file, e.to_string());
+            problems.error(file, crate::config::toml_error(text, &e));
             return None;
         }
     };

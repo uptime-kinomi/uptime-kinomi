@@ -21,6 +21,7 @@ pub mod webhook;
 use std::fs::Metadata;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::thread;
 use std::time::{Duration, SystemTime};
@@ -255,7 +256,7 @@ pub fn parse(id: &str, text: &str, ctx: &Context, p: &mut FileProblems) -> Optio
     let raw: NotifierFile = match toml::from_str(text) {
         Ok(raw) => raw,
         Err(e) => {
-            p.error(e.to_string());
+            p.error(crate::config::toml_error(text, &e));
             return None;
         }
     };
@@ -367,6 +368,33 @@ pub fn check_url(key: &str, url: &str, p: &mut FileProblems) {
     }
 }
 
+/// Checks for a token sent in a header to `url`: printable ASCII only (a
+/// line break would make every request fail), and a warning if it travels
+/// unencrypted to another machine.
+pub fn check_token(key: &str, token: &str, url: &str, p: &mut FileProblems) {
+    if !token.bytes().all(|b| b.is_ascii_graphic()) {
+        p.error(format!(
+            "{key} must not contain spaces, line breaks or other control characters"
+        ));
+    }
+    if let Some(rest) = url.strip_prefix("http://") {
+        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+        let host = match authority.strip_prefix('[') {
+            Some(v6) => v6.split(']').next().unwrap_or_default(),
+            None => authority.split(':').next().unwrap_or_default(),
+        };
+        let loopback = host.eq_ignore_ascii_case("localhost")
+            || host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback());
+        if !loopback {
+            p.warning(format!(
+                "{key} is sent unencrypted (http://); fine in a trusted LAN, else use https://"
+            ));
+        }
+    }
+}
+
 /// Minimal JSON object writer: `json(&[("key", Json::Str("v")), ...])`.
 pub enum Json<'a> {
     Str(&'a str),
@@ -431,11 +459,21 @@ fn send_json(
     match request.send(body) {
         // Redirects are not followed, so a 3xx means nothing was delivered.
         Ok(response) if !response.status().is_success() => {
-            Err(format!("HTTP {}", response.status().as_u16()).into())
+            Err(http_failure(response.status().as_u16()))
         }
         Ok(_) => Ok(()),
-        Err(ureq::Error::StatusCode(code)) => Err(format!("HTTP {code}").into()),
+        Err(ureq::Error::StatusCode(code)) => Err(http_failure(code)),
         Err(e) => Err(crate::monitors::http::error_message(&e).into()),
+    }
+}
+
+/// An HTTP error status. A client error (wrong token, unknown room) stays
+/// the same on the next attempt; only "timeout" and "too many requests"
+/// may pass later.
+fn http_failure(code: u16) -> Failure {
+    Failure {
+        msg: format!("HTTP {code}"),
+        retry: !(400..500).contains(&code) || code == 408 || code == 429,
     }
 }
 
@@ -457,7 +495,11 @@ fn new_agent() -> ureq::Agent {
 
 /// Send queued notifications one after the other, with retries, and report
 /// each result back to the event loop.
-pub fn spawn(notifiers: Arc<Vec<Notifier>>, jobs: Receiver<Job>, events: Sender<Event>) {
+pub fn spawn(
+    notifiers: Arc<Vec<Notifier>>,
+    jobs: Receiver<Job>,
+    events: Sender<Event>,
+) -> Option<thread::JoinHandle<()>> {
     let agent = new_agent();
     let spawned = thread::Builder::new()
         .name("notifier".into())
@@ -469,7 +511,10 @@ pub fn spawn(notifiers: Arc<Vec<Notifier>>, jobs: Receiver<Job>, events: Sender<
                     if result.as_ref().is_ok() || result.as_ref().is_err_and(|f| !f.retry) {
                         break;
                     }
-                    thread::sleep(delay);
+                    // While kinomi stops, every message gets one attempt.
+                    if !pause_unless_stopping(delay) {
+                        break;
+                    }
                     result = notifier.target.send(&agent, &job.message);
                 }
                 let event = Event::Notified {
@@ -479,14 +524,33 @@ pub fn spawn(notifiers: Arc<Vec<Notifier>>, jobs: Receiver<Job>, events: Sender<
                     error: result.err().map(|f| f.msg),
                     time: SystemTime::now(),
                 };
-                if events.send(event).is_err() {
-                    return;
-                }
+                // At the very end nobody may listen any more: the
+                // remaining messages are still sent.
+                let _ = events.send(event);
             }
         });
-    if let Err(e) = spawned {
-        eprintln!("error: cannot start the notifier thread: {e}");
+    match spawned {
+        Ok(handle) => Some(handle),
+        Err(e) => {
+            eprintln!("error: cannot start the notifier thread: {e}");
+            None
+        }
     }
+}
+
+/// Set when kinomi stops: no more pauses between attempts.
+pub static STOPPING: AtomicBool = AtomicBool::new(false);
+
+/// Sleep `delay`, unless kinomi starts stopping meanwhile (`false`).
+fn pause_unless_stopping(delay: Duration) -> bool {
+    let until = std::time::Instant::now() + delay;
+    while std::time::Instant::now() < until {
+        if STOPPING.load(Ordering::Relaxed) {
+            return false;
+        }
+        thread::sleep(Duration::from_millis(100).min(delay));
+    }
+    !STOPPING.load(Ordering::Relaxed)
 }
 
 #[cfg(test)]
@@ -578,6 +642,67 @@ pub mod tests {
             "STILL DOWN: My \"blog\" (HTTP 503) for 12 min at 2026-10-22 16:23 CEST"
         );
         assert_eq!(message(Kind::Warn).title(), "My \"blog\" has a warning");
+    }
+
+    #[test]
+    fn tokens() {
+        let check = |token: &str, url: &str| {
+            let mut problems = crate::config::Problems::default();
+            check_token("t", token, url, &mut problems.for_file(Path::new("n.toml")));
+            problems.all().map(|p| p.to_string()).collect::<Vec<_>>()
+        };
+        assert!(check("tk_abc", "https://ntfy.example.org").is_empty());
+        assert!(check("tk_abc", "http://127.0.0.1:8080").is_empty());
+        assert!(check("tk_abc", "http://localhost/").is_empty());
+        assert!(check("tk_abc", "http://[::1]:80").is_empty());
+        assert!(check("tk_abc", "http://192.168.1.5")[0].contains("sent unencrypted"));
+        assert!(check("tk\r\nX: y", "https://x")[0].contains("control characters"));
+    }
+
+    #[test]
+    fn queued_messages_are_sent_after_the_queue_closes() {
+        // At shutdown the job sender is dropped, and the event loop may no
+        // longer listen: every queued message is still sent.
+        struct Count(Arc<std::sync::atomic::AtomicUsize>);
+        impl Target for Count {
+            fn send(&self, _: &ureq::Agent, _: &Message) -> Result<(), Failure> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Ok(())
+            }
+        }
+        let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let notifiers = Arc::new(vec![Notifier {
+            id: "n".into(),
+            kind: Type::Webhook,
+            events: Kind::ALL.to_vec(),
+            target: Box::new(Count(sent.clone())),
+        }]);
+        let (job_tx, job_rx) = mpsc::channel();
+        let (event_tx, event_rx) = mpsc::channel();
+        drop(event_rx);
+        for kind in [Kind::Down, Kind::Up, Kind::Warn] {
+            job_tx
+                .send(Job {
+                    notifier: 0,
+                    message: Arc::new(message(kind)),
+                })
+                .unwrap();
+        }
+        drop(job_tx);
+        let thread = spawn(notifiers, job_rx, event_tx).unwrap();
+        thread.join().unwrap();
+        assert_eq!(sent.load(Ordering::SeqCst), 3);
+    }
+
+    #[test]
+    fn client_errors_are_not_retried() {
+        assert!(!http_failure(401).retry);
+        assert!(!http_failure(404).retry);
+        assert!(http_failure(408).retry);
+        assert!(http_failure(429).retry);
+        assert!(http_failure(503).retry);
+        assert!(http_failure(302).retry);
+        assert_eq!(http_failure(403).msg, "HTTP 403");
     }
 
     #[test]

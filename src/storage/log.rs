@@ -8,7 +8,7 @@
 
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -25,18 +25,26 @@ pub struct LogWriter {
     /// (UTC date, line)
     buffer: Vec<(String, String)>,
     dropped: usize,
+    /// The day of the last cleanup (at the start: of the newest log file).
     last_cleanup_day: Option<i64>,
 }
 
 impl LogWriter {
     pub fn open(dir: &Path, retention_days: i64) -> io::Result<Self> {
         DirBuilder::new().recursive(true).mode(0o700).create(dir)?;
+        let newest = fs::read_dir(dir)?
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name();
+                clock::parse_date(name.to_str()?.strip_suffix(".log")?)
+            })
+            .max();
         Ok(LogWriter {
             dir: dir.to_path_buf(),
             retention_days,
             buffer: Vec::new(),
             dropped: 0,
-            last_cleanup_day: None,
+            last_cleanup_day: newest,
         })
     }
 
@@ -80,19 +88,40 @@ impl LogWriter {
                 .collect();
             let mut file = OpenOptions::new()
                 .create(true)
+                .read(true)
                 .append(true)
                 .mode(0o600)
                 .open(self.dir.join(format!("{day}.log")))?;
-            file.write_all(text.as_bytes())?;
-            file.sync_data()?;
+            let length = file.metadata()?.len();
+            // A line cut off by a power cut must not swallow the next one.
+            let mut last = [0u8; 1];
+            let cut = length > 0 && file.read_at(&mut last, length - 1)? == 1 && last[0] != b'\n';
+            let text = if cut { format!("\n{text}") } else { text };
+            let written = file
+                .write_all(text.as_bytes())
+                .and_then(|()| file.sync_data());
+            if let Err(e) = written {
+                // Part of the lines may have reached the file: take them
+                // back, or the next attempt would write them twice.
+                let _ = file.set_len(length);
+                return Err(e);
+            }
             self.buffer.drain(..count);
         }
 
         // Cleanup errors are not write errors: the lines are written. They
         // are reported, and the cleanup is tried again the next day.
+        // Only when the date moved on by one day: a clock that is far ahead
+        // for a moment (a bad real-time clock, a wrong NTP answer) must not
+        // delete every log file. After a real pause (the Pi was off), the
+        // cleanup happens a day later.
         let today = clock::days_since_epoch(now);
         if self.last_cleanup_day != Some(today) && clock::is_plausible(now) {
+            let next_day = self.last_cleanup_day == Some(today - 1);
             self.last_cleanup_day = Some(today);
+            if !next_day {
+                return Ok(());
+            }
             if let Err(e) = self.delete_expired(today) {
                 eprintln!(
                     "warning: cannot delete expired log files in {}: {e}",
@@ -196,6 +225,27 @@ mod tests {
     }
 
     #[test]
+    fn a_line_cut_by_a_power_cut_stays_alone() {
+        let dir = TestDir::new("log-cut");
+        fs::write(
+            dir.path().join("2026-10-22.log"),
+            "2026-10-22T14:00:00Z event=ST",
+        )
+        .unwrap();
+        let mut log = LogWriter::open(dir.path(), 90).unwrap();
+        log.record(t(0), &[("event", "START")]);
+        log.flush(t(1)).unwrap();
+        log.record(t(2), &[("event", "STOP")]);
+        log.flush(t(3)).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.path().join("2026-10-22.log")).unwrap(),
+            "2026-10-22T14:00:00Z event=ST\n\
+             2026-10-22T14:23:11Z event=START\n\
+             2026-10-22T14:23:13Z event=STOP\n"
+        );
+    }
+
+    #[test]
     fn msg_is_shortened() {
         let mut line = String::new();
         push_value(&mut line, &"x".repeat(500), MAX_MSG_CHARS);
@@ -250,7 +300,10 @@ mod tests {
                 .unwrap()
                 .contains("event=START")
         );
-        // The error does not stop the other deletions.
+        // The cleanup comes the next day (the newest file was older); the
+        // error does not stop the other deletions.
+        assert!(dir.path().join("2026-07-02.log").exists());
+        log.flush(t(86400)).unwrap();
         assert!(!dir.path().join("2026-07-02.log").exists());
         // Tried again the next day, not at every flush.
         assert!(log.last_cleanup_day.is_some());
@@ -287,6 +340,28 @@ mod tests {
                 "notes.log"
             ]
         );
+    }
+
+    #[test]
+    fn a_clock_far_ahead_deletes_nothing() {
+        let dir = TestDir::new("log-jump");
+        for name in ["2026-10-01.log", "2026-10-21.log"] {
+            fs::write(dir.path().join(name), "x\n").unwrap();
+        }
+        let mut log = LogWriter::open(dir.path(), 90).unwrap();
+        // A year ahead for a moment, then right again.
+        log.flush(t(365 * 86400)).unwrap();
+        log.flush(t(0)).unwrap();
+        assert!(dir.path().join("2026-10-01.log").exists());
+        // After a pause of days (the Pi was off), the cleanup waits a day.
+        let dir = TestDir::new("log-pause");
+        fs::write(dir.path().join("2026-07-01.log"), "x\n").unwrap();
+        fs::write(dir.path().join("2026-10-10.log"), "x\n").unwrap();
+        let mut log = LogWriter::open(dir.path(), 90).unwrap();
+        log.flush(t(0)).unwrap();
+        assert!(dir.path().join("2026-07-01.log").exists());
+        log.flush(t(86400)).unwrap();
+        assert!(!dir.path().join("2026-07-01.log").exists());
     }
 
     #[test]

@@ -71,7 +71,7 @@ impl Target for CommandNotifier {
     fn send(&self, _agent: &ureq::Agent, m: &Message) -> Result<(), Failure> {
         let mut command = self.program.command();
         command.envs(variables(m));
-        let child = command.spawn().map_err(|_| "cannot start program")?;
+        let child = program::spawn(&mut command).map_err(|_| "cannot start program")?;
         drop(command);
         match program::wait(child, self.timeout) {
             None => Err("timeout".into()),

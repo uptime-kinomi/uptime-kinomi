@@ -126,9 +126,13 @@ EOT
     exit 0
 fi
 
+# The token goes to curl in a file, not on its command line (which every
+# local user can see in ps).
+(umask 077 && printf 'Authorization: Bearer %s\n' "$GITHUB_TOKEN" > auth-header)
+
 echo "==> Uploading signature"
 fetch -X POST \
-    -H "Authorization: Bearer $GITHUB_TOKEN" \
+    -H @auth-header \
     -H "Accept: application/vnd.github+json" \
     -H "Content-Type: application/octet-stream" \
     --data-binary @SHA256SUMS.minisig \
@@ -136,7 +140,7 @@ fetch -X POST \
 
 echo "==> Publishing $tag as the latest release"
 fetch -X PATCH \
-    -H "Authorization: Bearer $GITHUB_TOKEN" \
+    -H @auth-header \
     -H "Accept: application/vnd.github+json" \
     -d '{"prerelease": false, "make_latest": "true"}' \
     "$api/releases/$release_id" >/dev/null

@@ -468,7 +468,10 @@ impl HttpCheck {
             };
             let status = response.status().as_u16();
 
-            if (300..400).contains(&status) && hops < self.max_redirects {
+            // Only real redirects: a 304 (with an If-None-Match header) or
+            // a 300 is a result like any other status.
+            let redirect = matches!(status, 301 | 302 | 303 | 307 | 308);
+            if redirect && hops < self.max_redirects {
                 let Some(location) = response
                     .headers()
                     .get("location")
@@ -599,24 +602,45 @@ fn parse_status(spec: &StatusSpec) -> Option<(u16, u16)> {
 
 /// Resolve a redirect target and enforce the scheme rules.
 pub(crate) fn next_url(current: &str, location: &str) -> Result<String, String> {
-    let next = if location.starts_with("https://") || location.starts_with("http://") {
-        location.to_string()
+    // RFC 3986 §5.2: resolve the reference against the current URL.
+    let lower = location.get(..8).unwrap_or(location).to_ascii_lowercase();
+    let next = if lower.starts_with("https://") || lower.starts_with("http://") {
+        // Schemes are case-insensitive; the rest is kept as sent.
+        let (scheme, rest) = location.split_once("://").unwrap_or(("https", location));
+        let (authority, path) = split_authority(rest);
+        format!(
+            "{}://{authority}{}",
+            scheme.to_ascii_lowercase(),
+            remove_dot_segments(path)
+        )
     } else if let Some(rest) = location.strip_prefix("//") {
-        format!("{}://{rest}", scheme(current))
+        let (authority, path) = split_authority(rest);
+        format!(
+            "{}://{authority}{}",
+            scheme(current),
+            remove_dot_segments(path)
+        )
     } else if location.starts_with('/') {
-        format!("{}{location}", origin(current))
+        format!("{}{}", origin(current), remove_dot_segments(location))
     } else if has_scheme(location) {
         return Err("redirect to unsupported scheme".into());
     } else {
-        // Relative path: replace the last path segment.
-        let path_start = origin(current).len();
-        let base = &current[..current[path_start..]
-            .rfind('/')
-            .map_or(current.len(), |i| path_start + i + 1)];
-        if base.len() == path_start {
-            format!("{base}/{location}")
+        let without_fragment = current.split('#').next().unwrap_or(current);
+        let without_query = without_fragment.split('?').next().unwrap_or(current);
+        if location.is_empty() || location.starts_with('#') {
+            // The same resource (a fragment is never sent).
+            without_fragment.to_string()
+        } else if location.starts_with('?') {
+            format!("{without_query}{location}")
         } else {
-            format!("{base}{location}")
+            // Relative path: merge with the directory of the current path.
+            let origin = origin(current);
+            let path = &without_query[origin.len()..];
+            let dir = path.rfind('/').map_or("/", |i| &path[..=i]);
+            format!(
+                "{origin}{}",
+                remove_dot_segments(&format!("{dir}{location}"))
+            )
         }
     };
     if current.starts_with("https://") && next.starts_with("http://") {
@@ -626,6 +650,48 @@ pub(crate) fn next_url(current: &str, location: &str) -> Result<String, String> 
         return Err("invalid redirect target".into());
     }
     Ok(next)
+}
+
+/// `authority` and the rest (`/path?query#fragment`, maybe empty) of what
+/// follows `scheme://`.
+fn split_authority(rest: &str) -> (&str, &str) {
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    rest.split_at(end)
+}
+
+/// RFC 3986 §5.2.4 on the path of `path_and_more` (query and fragment are
+/// kept as they are): `/a/b/../c/./d` is `/a/c/d`.
+fn remove_dot_segments(path_and_more: &str) -> String {
+    let end = path_and_more
+        .find(['?', '#'])
+        .unwrap_or(path_and_more.len());
+    let (path, more) = path_and_more.split_at(end);
+    let mut out: Vec<&str> = Vec::new();
+    let segments: Vec<&str> = path.split('/').collect();
+    for (i, segment) in segments.iter().enumerate() {
+        let last = i == segments.len() - 1;
+        match *segment {
+            "." => {
+                if last {
+                    out.push("");
+                }
+            }
+            ".." => {
+                if out.len() > 1 {
+                    out.pop();
+                }
+                if last {
+                    out.push("");
+                }
+            }
+            s => out.push(s),
+        }
+    }
+    let mut path = out.join("/");
+    if !path.starts_with('/') && !path.is_empty() {
+        path.insert(0, '/');
+    }
+    format!("{path}{more}")
 }
 
 /// `scheme:` prefix as in RFC 3986 (`javascript:`, `ftp://`, ...).
@@ -1059,6 +1125,22 @@ mod tests {
         assert!(next_url("https://a.org/", "ftp://b.org/").is_err());
         assert!(next_url("https://a.org/", "javascript:alert(1)").is_err());
         assert!(next_url("https://a.org/", "file:/etc/passwd").is_err());
+        // Queries and fragments of the current URL are not part of its path.
+        let r = |current: &str, location: &str| next_url(current, location).unwrap();
+        assert_eq!(r("https://h/a/b", "?page=2"), "https://h/a/b?page=2");
+        assert_eq!(r("https://h/login?next=/dash", "home"), "https://h/home");
+        assert_eq!(r("https://h/a/b?x=1#top", "#other"), "https://h/a/b?x=1");
+        assert_eq!(r("https://h/a/b/c", "../d"), "https://h/a/d");
+        assert_eq!(r("https://h/a/b/c", "./d?q=1"), "https://h/a/b/d?q=1");
+        assert_eq!(r("https://h/a", "../../x"), "https://h/x");
+        assert_eq!(r("https://h/x", "/a/./b/../c"), "https://h/a/c");
+        assert_eq!(
+            r("https://h/x", "HTTPS://Other.org/p"),
+            "https://Other.org/p"
+        );
+        assert_eq!(r("https://h/x", "https://o.org"), "https://o.org");
+        assert_eq!(r("https://h/x", "https://o.org?q"), "https://o.org?q");
+        assert!(next_url("https://a.org/", "HTTP://b.org/").is_err());
     }
 
     #[test]

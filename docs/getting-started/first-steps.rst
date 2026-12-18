@@ -93,8 +93,8 @@ Now check and restart:
 .. code-block:: text
 
    monitors:   2
-     internet-dns             dns   every    5m  example.org A @9.9.9.9:53
-     website                  http  every    1m  https://www.example.org/
+     internet-dns             dns     every    5m  example.org A @9.9.9.9:53
+     website                  http    every    1m  https://www.example.org/
    ...
    configuration OK
 

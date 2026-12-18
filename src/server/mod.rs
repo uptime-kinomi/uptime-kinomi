@@ -29,6 +29,9 @@ const WRITE_TIMEOUT: Duration = Duration::from_secs(10);
 const HANDLERS: usize = 4;
 /// Connections waiting for a handler; more are closed at once.
 const BACKLOG: usize = 12;
+/// Connections (queued or being served) per client address, except
+/// loopback (a reverse proxy): one client cannot take every handler.
+const PER_CLIENT: usize = 4;
 
 const CSP: &str = "default-src 'none'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -82,19 +85,25 @@ pub fn start(options: Options, published: Published) -> Result<(), String> {
     let listener = TcpListener::bind(options.listen)
         .map_err(|e| format!("cannot listen on {}: {e}", options.listen))?;
     let options = Arc::new(options);
-    let (tx, rx): (SyncSender<TcpStream>, Receiver<TcpStream>) = mpsc::sync_channel(BACKLOG);
+    let (tx, rx): (SyncSender<Accepted>, Receiver<Accepted>) = mpsc::sync_channel(BACKLOG);
     let rx = Arc::new(Mutex::new(rx));
+    let clients = Clients::default();
     for n in 0..HANDLERS {
         let (rx, options, published) = (rx.clone(), options.clone(), published.clone());
         thread::Builder::new()
             .name(format!("http-{n}"))
             .spawn(move || {
                 loop {
-                    let stream = match rx.lock().unwrap_or_else(|e| e.into_inner()).recv() {
-                        Ok(stream) => stream,
+                    let accepted = match rx.lock().unwrap_or_else(|e| e.into_inner()).recv() {
+                        Ok(accepted) => accepted,
                         Err(_) => return,
                     };
-                    let _ = serve(stream, &options, &published);
+                    // The time in the queue counts: a client that waited
+                    // there as long as it may take for its head is done.
+                    let deadline = accepted.at + READ_TIMEOUT;
+                    if Instant::now() < deadline {
+                        let _ = serve(accepted.stream, deadline, &options, &published);
+                    }
                 }
             })
             .map_err(|e| format!("cannot start the server: {e}"))?;
@@ -111,7 +120,15 @@ pub fn start(options: Options, published: Published) -> Result<(), String> {
                         continue;
                     }
                 };
-                match tx.try_send(stream) {
+                let Some(slot) = clients.take(&stream) else {
+                    continue; // this client has enough connections open
+                };
+                let accepted = Accepted {
+                    stream,
+                    at: Instant::now(),
+                    _slot: slot,
+                };
+                match tx.try_send(accepted) {
                     Ok(()) => {}
                     // Overloaded: close the connection instead of queueing.
                     Err(TrySendError::Full(_)) => {}
@@ -123,10 +140,72 @@ pub fn start(options: Options, published: Published) -> Result<(), String> {
     Ok(())
 }
 
-fn serve(mut stream: TcpStream, options: &Options, published: &Published) -> io::Result<()> {
+/// A connection waiting for a handler, with the time it was accepted and
+/// its place in the per-client count (given back when it is dropped).
+struct Accepted {
+    stream: TcpStream,
+    at: Instant,
+    _slot: Option<Slot>,
+}
+
+/// Open connections per client address (see [`PER_CLIENT`]).
+#[derive(Clone, Default)]
+struct Clients(Arc<Mutex<HashMap<std::net::IpAddr, usize>>>);
+
+/// One counted connection; dropping it gives the place back.
+struct Slot {
+    clients: Clients,
+    ip: std::net::IpAddr,
+}
+
+impl Clients {
+    /// `None`: the client has [`PER_CLIENT`] connections already. A
+    /// loopback client (a reverse proxy) is not counted (`Some(None)`).
+    fn take(&self, stream: &TcpStream) -> Option<Option<Slot>> {
+        let Ok(peer) = stream.peer_addr() else {
+            return Some(None);
+        };
+        self.take_ip(peer.ip().to_canonical())
+    }
+
+    fn take_ip(&self, ip: std::net::IpAddr) -> Option<Option<Slot>> {
+        if ip.is_loopback() {
+            return Some(None);
+        }
+        let mut open = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let count = open.entry(ip).or_insert(0);
+        if *count >= PER_CLIENT {
+            return None;
+        }
+        *count += 1;
+        Some(Some(Slot {
+            clients: self.clone(),
+            ip,
+        }))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut open = self.clients.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(count) = open.get_mut(&self.ip) {
+            *count -= 1;
+            if *count == 0 {
+                open.remove(&self.ip);
+            }
+        }
+    }
+}
+
+fn serve(
+    mut stream: TcpStream,
+    deadline: Instant,
+    options: &Options,
+    published: &Published,
+) -> io::Result<()> {
     stream.set_read_timeout(Some(READ_TIMEOUT))?;
     stream.set_write_timeout(Some(WRITE_TIMEOUT))?;
-    let (response, head_only) = match read_head(&mut stream, READ_TIMEOUT)? {
+    let (response, head_only) = match read_head(&mut stream, deadline)? {
         Some(head) => match parse_request(&head) {
             Some(req) => {
                 let site = published.read().map(|s| s.clone()).unwrap_or_default();
@@ -150,10 +229,9 @@ fn no_cache(mut r: Response) -> Response {
 }
 
 /// Read until the end of the request head. `None` if it is too large. The
-/// whole head must arrive within `timeout`, so a client that sends one byte
+/// whole head must arrive by `deadline`, so a client that sends one byte
 /// at a time cannot hold a handler (there are only `HANDLERS`).
-fn read_head(stream: &mut TcpStream, timeout: Duration) -> io::Result<Option<Vec<u8>>> {
-    let deadline = Instant::now() + timeout;
+fn read_head(stream: &mut TcpStream, deadline: Instant) -> io::Result<Option<Vec<u8>>> {
     let mut head = Vec::with_capacity(1024);
     let mut buf = [0u8; 1024];
     loop {
@@ -169,7 +247,8 @@ fn read_head(stream: &mut TcpStream, timeout: Duration) -> io::Result<Option<Vec
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
         head.extend_from_slice(&buf[..n]);
-        if head.windows(4).any(|w| w == b"\r\n\r\n") {
+        // Also bare line feeds, which httparse accepts as well.
+        if head.windows(4).any(|w| w == b"\r\n\r\n") || head.windows(2).any(|w| w == b"\n\n") {
             return Ok(Some(head));
         }
         if head.len() >= MAX_HEAD_BYTES {
@@ -727,13 +806,45 @@ mod tests {
         });
         let (mut stream, _) = listener.accept().unwrap();
         let start = Instant::now();
-        let r = read_head(&mut stream, Duration::from_secs(1));
+        let r = read_head(&mut stream, Instant::now() + Duration::from_secs(1));
         assert!(r.is_err());
         assert!(
             start.elapsed() < Duration::from_millis(1600),
             "{:?}",
             start.elapsed()
         );
+    }
+
+    #[test]
+    fn connections_per_client_are_limited() {
+        let clients = Clients::default();
+        let lan: std::net::IpAddr = "192.0.2.7".parse().unwrap();
+        let mut slots: Vec<Slot> = (0..PER_CLIENT)
+            .map(|_| clients.take_ip(lan).unwrap().unwrap())
+            .collect();
+        assert!(clients.take_ip(lan).is_none());
+        // Others and loopback (a reverse proxy) are not affected.
+        assert!(clients.take_ip("192.0.2.8".parse().unwrap()).is_some());
+        assert!(matches!(
+            clients.take_ip("127.0.0.1".parse().unwrap()),
+            Some(None)
+        ));
+        slots.pop();
+        assert!(clients.take_ip(lan).is_some());
+    }
+
+    #[test]
+    fn heads_with_bare_line_feeds_end() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        thread::spawn(move || {
+            let mut s = TcpStream::connect(addr).unwrap();
+            let _ = s.write_all(b"GET / HTTP/1.1\nHost: x\n\n");
+            thread::sleep(Duration::from_secs(2));
+        });
+        let (mut stream, _) = listener.accept().unwrap();
+        let head = read_head(&mut stream, Instant::now() + Duration::from_secs(1)).unwrap();
+        assert!(parse_request(&head.unwrap()).is_some());
     }
 
     #[test]
@@ -746,7 +857,7 @@ mod tests {
         });
         let (mut stream, _) = listener.accept().unwrap();
         assert!(
-            read_head(&mut stream, Duration::from_secs(2))
+            read_head(&mut stream, Instant::now() + Duration::from_secs(2))
                 .unwrap()
                 .is_none()
         );

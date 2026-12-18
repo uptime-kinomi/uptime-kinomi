@@ -4,7 +4,8 @@
 //! external program.
 
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -59,6 +60,9 @@ pub struct SystemCheck {
     warn: Limit,
     fail: Limit,
     timeout: Duration,
+    /// A disk read is still running (stuck on a dead network mount): no
+    /// second thread is started for it.
+    busy: Arc<AtomicBool>,
 }
 
 pub fn build(file: SystemFile, timeout: Duration, p: &mut FileProblems) -> Option<SystemCheck> {
@@ -106,6 +110,7 @@ pub fn build(file: SystemFile, timeout: Duration, p: &mut FileProblems) -> Optio
         warn,
         fail,
         timeout,
+        busy: Arc::new(AtomicBool::new(false)),
     })
 }
 
@@ -153,7 +158,7 @@ impl Check for SystemCheck {
             // the timeout (the thread then ends whenever the call does).
             What::Disk => {
                 let path = self.path.clone();
-                bounded(self.timeout, move || read_disk(&path))
+                bounded(&self.busy, self.timeout, move || read_disk(&path))
             }
             What::Memory => read_memory(),
             What::Temperature => read_temperature(self.zone),
@@ -194,17 +199,31 @@ pub enum Reading {
     Load { load: f64, cpus: usize },
 }
 
+/// `read` in a thread, waiting at most `timeout`. While an earlier read
+/// is still stuck (`busy`), fail at once instead of starting another
+/// thread: a dead mount would otherwise cost one thread per check.
 fn bounded(
+    busy: &Arc<AtomicBool>,
     timeout: Duration,
     read: impl FnOnce() -> Result<Reading, &'static str> + Send + 'static,
 ) -> Result<Reading, &'static str> {
+    if busy.swap(true, Ordering::AcqRel) {
+        return Err("timeout");
+    }
     let (tx, rx) = mpsc::channel();
-    thread::Builder::new()
+    let done = busy.clone();
+    let spawned = thread::Builder::new()
         .name("system".into())
+        .stack_size(64 * 1024)
         .spawn(move || {
-            let _ = tx.send(read());
-        })
-        .map_err(|_| "cannot read")?;
+            let reading = read();
+            done.store(false, Ordering::Release);
+            let _ = tx.send(reading);
+        });
+    if spawned.is_err() {
+        busy.store(false, Ordering::Release);
+        return Err("cannot read");
+    }
     rx.recv_timeout(timeout).unwrap_or(Err("timeout"))
 }
 
@@ -274,15 +293,18 @@ fn rate(
             } else {
                 free as f64 * 100.0 / total as f64
             };
+            // Rounded down, so 9.6 % below a limit of 10 % never reads
+            // "10% free".
+            let shown = percent.floor();
             let msg = match what {
                 What::Disk => format!(
-                    "{}: {percent:.0}% free ({} of {})",
+                    "{}: {shown:.0}% free ({} of {})",
                     path.display(),
                     bytes(free),
                     bytes(total)
                 ),
                 _ => format!(
-                    "{percent:.0}% available ({} of {})",
+                    "{shown:.0}% available ({} of {})",
                     bytes(free),
                     bytes(total)
                 ),
@@ -446,6 +468,57 @@ mod tests {
                 Limit::Above(0.0)
             ),
             (Status::Warn, "load 9.00 (4 CPUs)".into())
+        );
+    }
+
+    #[test]
+    fn a_stuck_read_blocks_no_second_thread() {
+        let busy = Arc::new(AtomicBool::new(false));
+        let (release, wait) = mpsc::channel::<()>();
+        let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = started.clone();
+        let short = Duration::from_millis(50);
+        let first = bounded(&busy, short, move || {
+            count.fetch_add(1, Ordering::SeqCst);
+            let _ = wait.recv();
+            Err("cannot read")
+        });
+        assert_eq!(first, Err("timeout"));
+        for _ in 0..3 {
+            let count = started.clone();
+            let again = bounded(&busy, short, move || {
+                count.fetch_add(1, Ordering::SeqCst);
+                Err("cannot read")
+            });
+            assert_eq!(again, Err("timeout"));
+        }
+        assert_eq!(started.load(Ordering::SeqCst), 1);
+        // Once the stuck read returns, reads work again.
+        release.send(()).unwrap();
+        let start = std::time::Instant::now();
+        while busy.load(Ordering::Acquire) && start.elapsed() < Duration::from_secs(2) {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let ok = bounded(&busy, Duration::from_secs(1), || Ok(Reading::Celsius(1.0)));
+        assert_eq!(ok, Ok(Reading::Celsius(1.0)));
+    }
+
+    #[test]
+    fn percentages_round_down() {
+        let mem = Reading::Space {
+            free: 96_000_000,
+            total: 1_000_000_000,
+        };
+        let (status, msg) = rate(
+            What::Memory,
+            &mem,
+            Path::new("/"),
+            Limit::Percent(10.0),
+            Limit::Percent(5.0),
+        );
+        assert_eq!(
+            (status, msg.as_str()),
+            (Status::Warn, "9% available (96 MB of 1.0 GB)")
         );
     }
 

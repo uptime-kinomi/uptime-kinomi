@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use serde::Deserialize;
 
-use super::{Context, Json, Kind, Message, Target, check_url, json, post_json};
+use super::{Context, Json, Kind, Message, Target, check_token, check_url, json, post_json};
 use crate::config::FileProblems;
 use crate::config::secret::Secret;
 
@@ -47,6 +47,9 @@ pub fn build(file: NtfyFile, ctx: &Context, p: &mut FileProblems) -> Option<Ntfy
         file.token_file.as_deref(),
         p,
     );
+    if let Some(token) = &token {
+        check_token("ntfy.token", token.expose(), &url, p);
+    }
     Some(Ntfy {
         url: url.trim_end_matches('/').to_string(),
         topic: file.topic,

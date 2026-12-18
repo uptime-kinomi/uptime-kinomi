@@ -51,6 +51,9 @@ fn is_recipient(r: &str) -> bool {
 
 pub fn build(file: SignalFile, _ctx: &Context, p: &mut FileProblems) -> Option<Signal> {
     check_url("signal.url", &file.url, p);
+    if file.url.contains(['?', '#']) {
+        p.error("signal.url must be the server's base URL, without ? or #");
+    }
     if !is_number(&file.number) {
         p.error(
             "signal.number must be the sender's number in international format (+491701234567)",
