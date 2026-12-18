@@ -317,7 +317,7 @@ impl MqttCheck {
 /// accept): two checks never take over each other's session.
 fn client_id() -> String {
     let mut random = [0u8; 4];
-    let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut random);
+    let _ = aws_lc_rs::rand::SecureRandom::fill(&aws_lc_rs::rand::SystemRandom::new(), &mut random);
     let hex: String = random.iter().map(|b| format!("{b:02x}")).collect();
     format!("kinomi{hex}")
 }

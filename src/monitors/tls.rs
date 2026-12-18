@@ -255,11 +255,9 @@ pub fn rate_expiry(
 }
 
 fn client_config(verify: bool) -> Result<ClientConfig, rustls::Error> {
-    // ring on purpose (AGENTS.md: no C library, cross builds down to
-    // ARMv6), as ureq uses it. rustls 0.23.48 marks it deprecated only
-    // because ring has no post-quantum key exchange; it works as before.
-    #[allow(deprecated)]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    // aws-lc-rs, as ureq uses it: its defaults offer the post-quantum
+    // hybrid X25519MLKEM768 first, then X25519 and the NIST curves.
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let builder = ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()?;
     let config = if verify {
@@ -473,6 +471,17 @@ mod tests {
         );
     }
 
+    #[test]
+    fn key_exchange_is_post_quantum() {
+        // A server that also supports it agrees on the hybrid
+        // X25519MLKEM768 (ML-KEM-768 with X25519), kinomi's first choice.
+        let port = testing::server(GENERALIZED_CERT, b"", 1);
+        let sock = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let conn = handshake(&sock, "localhost", false, Duration::from_secs(5)).unwrap();
+        let group = conn.negotiated_key_exchange_group().map(|g| g.name());
+        assert_eq!(group, Some(rustls::NamedGroup::X25519MLKEM768));
+    }
+
     /// A peer that announces a large TLS record and then sends one byte
     /// every 50 ms must not stretch the check past its timeout.
     #[test]
@@ -539,8 +548,7 @@ pub mod testing {
 
     /// A TLS server setup with `cert` (and its key).
     pub fn server_config(cert: &'static [u8]) -> Arc<ServerConfig> {
-        #[allow(deprecated)] // see client_config
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         Arc::new(
             ServerConfig::builder_with_provider(provider)
                 .with_safe_default_protocol_versions()

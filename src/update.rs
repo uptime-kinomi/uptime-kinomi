@@ -402,7 +402,7 @@ fn download_verified(
 
 /// Copy `reader` to `writer` and return the lowercase hex SHA-256.
 fn copy_and_hash(reader: &mut impl Read, writer: &mut impl Write) -> io::Result<String> {
-    let mut context = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut context = aws_lc_rs::digest::Context::new(&aws_lc_rs::digest::SHA256);
     let mut buf = [0u8; 16 * 1024];
     loop {
         let n = reader.read(&mut buf)?;

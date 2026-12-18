@@ -239,9 +239,9 @@ fn run(cli_dir: Option<&Path>) -> ExitCode {
 }
 
 fn random_bytes<const N: usize>() -> Result<[u8; N], String> {
-    use ring::rand::SecureRandom;
+    use aws_lc_rs::rand::SecureRandom;
     let mut bytes = [0u8; N];
-    ring::rand::SystemRandom::new()
+    aws_lc_rs::rand::SystemRandom::new()
         .fill(&mut bytes)
         .map_err(|_| "no random numbers available from the operating system".to_string())?;
     Ok(bytes)
