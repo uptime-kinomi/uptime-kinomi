@@ -134,6 +134,9 @@ with one of these:
      - The server wants another login method (e.g. only OAuth).
    * - ``SMTP: invalid reply``
      - The other side does not speak SMTP (wrong port?).
+   * - ``SMTP: timeout after the message (maybe sent; not sent again)``
+     - The server did not confirm the end of the message. It may have
+       arrived, so kinomi does not send it again.
    * - ``timeout``, ``connection refused``, ``connection closed``,
        ``TLS ...``
      - The server cannot be reached, closed the connection, or its

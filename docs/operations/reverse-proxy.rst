@@ -147,8 +147,11 @@ Since kinomi 1.2, both files have a block for ``/private/_output/``: the
 kept output of command monitors (``keep_output``), served only as a
 download. If you set up mode B with an older version and use
 ``keep_output``, add that block, or the browser shows the output as text.
+Since kinomi 1.6, they also pass ``/healthz`` to kinomi (below); add that
+block to an older setup if you use it.
 
-Without push monitors and ``/metrics``, switch kinomi's server off:
+Without push monitors, ``/metrics`` and ``/healthz``, switch kinomi's
+server off:
 
 .. code-block:: toml
    :caption: kinomi.toml

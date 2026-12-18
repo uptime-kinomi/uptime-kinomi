@@ -79,7 +79,7 @@ Messages you may see
        way.
    * - ``connection refused``
      - The host is there, but no time server answers on port 123.
-   * - ``host not found``, ``network unreachable``
+   * - ``host not found``, ``host unreachable``, ``network unreachable``
      - The name does not resolve, or the Pi has no route to it.
    * - ``invalid reply``
      - The answer makes no sense (e.g. a round trip longer than the

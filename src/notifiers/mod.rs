@@ -139,8 +139,9 @@ pub trait Target: Send + Sync {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Failure {
     pub msg: String,
-    /// Another attempt may help. Not after a partial delivery: the
-    /// recipients who got it would get it again.
+    /// Another attempt may help. Not after a partial or unconfirmed
+    /// delivery (the recipients who got it would get it again), nor after
+    /// an HTTP client error that stays the same (SPEC.md §5.1).
     pub retry: bool,
 }
 
@@ -498,6 +499,10 @@ fn new_agent() -> ureq::Agent {
 /// else the oldest message) is dropped.
 const MAX_QUEUED: usize = 500;
 
+/// Why a waiting message was dropped (logged as its result).
+const REPLACED: &str = "dropped (a newer reminder is waiting)";
+const TOO_MANY: &str = "dropped (too many messages waiting)";
+
 /// The waiting messages of one notifier.
 #[derive(Default)]
 struct Queue {
@@ -512,17 +517,17 @@ struct QueueState {
 }
 
 impl Queue {
-    /// Add `message`; returns what it replaced or pushed out. A reminder
-    /// replaces a waiting reminder of the same monitor: only the newest
-    /// says something new.
-    fn push(&self, message: Arc<Message>) -> Vec<Arc<Message>> {
+    /// Add `message`; returns what it replaced or pushed out, and why. A
+    /// reminder replaces a waiting reminder of the same monitor: only the
+    /// newest says something new.
+    fn push(&self, message: Arc<Message>) -> Vec<(Arc<Message>, &'static str)> {
         let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
         let mut dropped = Vec::new();
         if message.kind == Kind::Reminder {
             state.messages.retain(|m| {
                 let old = m.kind == Kind::Reminder && m.monitor_id == message.monitor_id;
                 if old {
-                    dropped.push(m.clone());
+                    dropped.push((m.clone(), REPLACED));
                 }
                 !old
             });
@@ -533,7 +538,9 @@ impl Queue {
                 .iter()
                 .position(|m| m.kind == Kind::Reminder)
                 .unwrap_or(0);
-            dropped.extend(state.messages.remove(oldest));
+            if let Some(old) = state.messages.remove(oldest) {
+                dropped.push((old, TOO_MANY));
+            }
         }
         state.messages.push_back(message);
         self.ready.notify_one();
@@ -602,8 +609,8 @@ pub fn spawn(
                 let Some(queue) = queues.get(job.notifier) else {
                     continue;
                 };
-                for old in queue.push(job.message) {
-                    let error = Some("dropped (a newer reminder is waiting)".to_string());
+                for (old, why) in queue.push(job.message) {
+                    let error = Some(why.to_string());
                     let _ = events.send(notified(&old, &notifiers[job.notifier].id, error));
                 }
             }
@@ -871,7 +878,7 @@ pub mod tests {
         assert!(queue.push(reminder("b", 60)).is_empty());
         let dropped = queue.push(reminder("a", 120));
         assert_eq!(dropped.len(), 1);
-        assert_eq!(dropped[0].down_for, Some(60));
+        assert_eq!((dropped[0].0.down_for, dropped[0].1), (Some(60), REPLACED));
         queue.close();
         let left: Vec<(Kind, String, Option<i64>)> = std::iter::from_fn(|| queue.pop())
             .map(|m| (m.kind, m.monitor_id.clone(), m.down_for))
@@ -893,7 +900,14 @@ pub mod tests {
         }
         let out = full.push(Arc::new(message(Kind::Up)));
         assert_eq!(out.len(), 1);
-        assert_eq!(out[0].monitor_id, "r");
+        assert_eq!((out[0].0.monitor_id.as_str(), out[0].1), ("r", TOO_MANY));
+        // Without a waiting reminder, the oldest message goes.
+        let full = Queue::default();
+        for _ in 0..MAX_QUEUED {
+            full.push(Arc::new(message(Kind::Down)));
+        }
+        let out = full.push(Arc::new(message(Kind::Up)));
+        assert_eq!((out[0].0.kind, out[0].1), (Kind::Down, TOO_MANY));
     }
 
     #[test]

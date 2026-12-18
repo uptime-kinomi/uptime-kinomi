@@ -148,7 +148,8 @@ A monitor sends a notification to each channel listed in its
 
 There are no notifications during maintenance windows (except ``up`` from
 a push with ``status=up``). After a restart,
-kinomi remembers which monitors were DOWN and does not notify again.
+kinomi remembers which monitors were DOWN and does not notify again, except
+to channels that had not got the ``down`` message yet.
 
 How checks are scheduled
 ------------------------

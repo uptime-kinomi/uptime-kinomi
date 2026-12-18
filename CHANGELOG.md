@@ -50,11 +50,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   resolved as in RFC 3986 (queries, fragments, `../`).
 - `check-config` warns about a `resend_interval` below 1 minute, and
   about tokens of ntfy, Gotify and Matrix sent over `http://` to another
-  machine; a token with a line break is an error.
+  machine; a token with a space or line break is an error.
 - `check-config` lists monitors with their type aligned also for
-  `command` and `system`.
+  `domain`, `command` and `system`.
 - The weekly update timer runs at a random point in the week that stays
   the same for each machine, instead of Monday 04:00-06:00 for everyone.
+  Installed timers change when `install.sh` or the Ansible role runs
+  again.
 - Upgrade test: also reads the data written by 1.5.0, and the data of
   every release from 0.2.0 on was made again with monitors that write
   every kind of log line and state (WARN, FAIL/PENDING, MAINT, NOTIFY,
@@ -80,15 +82,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `/metrics` rounded the uptime ratio up (one failed check in 30 days
   showed as `1.00000`); it is rounded down like on the pages.
 - A control character in an incident's text made the Atom feed invalid
-  XML; such text is a `check-config` error, and characters XML does not
-  allow are dropped from all generated pages and feeds.
+  XML. Characters XML does not allow are now left out of all generated
+  pages and feeds, and `check-config` warns about them in incidents.
 - The built-in server did not answer requests whose head ends with bare
   line feeds.
 - `--config-dir ../dir` made every `command` program "contain ..".
 - `self-update` gave the new binary the mode 0755 minus the umask (with
   umask 077, a root-installed binary the service user could not run).
 - `command` programs started while kinomi was stopping could outlive it.
-- The mode B proxy examples did not pass `/healthz` to kinomi.
+- A power cut right after a state file was saved or `self-update`
+  replaced the binary could undo the rename: the directory is now synced
+  too.
+- The mode B proxy examples did not pass `/healthz` to kinomi (add the
+  block to an existing setup to check `/healthz` from elsewhere).
 
 ### Security
 
@@ -99,6 +105,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   push requests.
 - TOML errors no longer show the line of the file: it could hold a
   password or token (`check-config` output, journal).
+- The keyword search of `http` monitors takes time linear in the body: a
+  body made to almost match a long keyword everywhere cost up to 256
+  comparisons per byte (slow on a Pi 1 with `max_body_bytes` of 1 MiB).
 - Release builds (tags) do not use a cached `cross` binary, and
   `sign-release.sh` passes the GitHub token to curl in a file, not on
   its command line.

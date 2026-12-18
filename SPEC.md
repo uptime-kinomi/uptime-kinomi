@@ -66,6 +66,10 @@ pages and 100 badges, over 10 minutes:
 | HTTPS check incl. TLS handshake | – | 150–400 ms (one slow site: 950 ms) |
 | `self-update` (download, verify, test run, replace) | – | 4.4 s |
 
+On the same Pi with 1.6 (66 monitors of all 12 types, 2 notifiers), on
+2026-12-18: 5.6 MB resident, 16 threads (since 1.6 one per notifier and
+one that hands them their messages), binary 3.9 MB.
+
 ---
 
 ## 2. Terminology
@@ -95,6 +99,8 @@ The configuration directory is found in this order (first match wins):
 4. `/etc/uptime-kinomi`.
 
 A relative `DIR` (1. or 2.) is taken relative to the current directory.
+A `DIR` with `..` in it is resolved to the real directory (since 1.6), so
+that the programs of `command` monitors (§4.8) do not contain `..`.
 
 So a normal user gets `~/.config/uptime-kinomi`, and a system-wide
 installation uses `/etc/uptime-kinomi`. The directory structure is the same:
@@ -142,6 +148,9 @@ installation uses `/etc/uptime-kinomi`. The directory structure is the same:
   tokens, file permissions) and exits non-zero on error. Suitable for CI and
   deployment tools; it checks a whole directory (not a single file), so with
   Ansible check a staging copy first, as the roles in `contrib/` do.
+  TOML syntax and type errors name the line and column (`line 5, column
+  9: ...`), but do not show the line itself (since 1.6): it may hold a
+  password or token.
 
 ### 3.3 Global file `kinomi.toml`
 
@@ -218,7 +227,7 @@ timeout = "10s"               # must be < interval, also when inherited from [de
 retries = 1                   # 0-10; failures tolerated: DOWN after retries + 1 in a row (PENDING before)
 notifications = ["phone", "telegram"]   # notifier IDs
 resend_interval = "0s"        # repeat DOWN notification while down; 0 = never
-                              # (on time, also across restarts, §5.1)
+                              # (on time, also across restarts, §5.1); below "1m" warns (since 1.6)
 enabled = true                # false: not checked, shown as PAUSED
 tags = ["web", "family"]      # optional, for page groups, maintenance windows and tag monitors; same rules as IDs
 ```
@@ -477,6 +486,10 @@ most 64 matching records). No recursion of its own, no caching, no DNSSEC
 validation, no TCP fallback (a truncated answer fails: `DNS response
 truncated`).
 
+- The default server is the first usable `nameserver` line. A link-local
+  IPv6 address keeps its interface (`fe80::1%wlan0`, as NetworkManager
+  writes it; since 1.6), and one whose interface does not exist is
+  skipped.
 - Records of the requested type behind a CNAME chain in the answer count
   (e.g. `www.github.com` type `A`). `record_type = "CNAME"` checks the CNAME
   itself.
@@ -633,7 +646,7 @@ A `command` monitor can (and a `command` notifier, §5.3, since 1.6), so
 - `[commands] allow` lists programs, or directories (ending in `/`) whose
   programs may be run (only files directly in them, not in subdirectories).
   Relative entries are resolved against the config dir. Without `allow`,
-  every `command` monitor is a `check-config` error.
+  every `command` monitor (and notifier) is a `check-config` error.
 - The general system directories (`/bin/`, `/sbin/`, `/usr/bin/`,
   `/usr/sbin/`, `/usr/local/bin/`, `/usr/local/sbin/`) are not accepted as
   directory entries (`check-config` error): that would allow a shell. A
@@ -661,8 +674,8 @@ A `command` monitor can (and a `command` notifier, §5.3, since 1.6), so
   `urlize` and `check_by_ssh`. Whoever may write monitor files can then
   run anything. The documentation therefore lists single plugins, not the
   plugin directory, and names these programs.
-- `command` monitors are refused when kinomi runs as root (`check-config`
-  error).
+- `command` monitors (and notifiers) are refused when kinomi runs as root
+  (`check-config` error).
 
 **How it runs.**
 
@@ -687,7 +700,8 @@ A `command` monitor can (and a `command` notifier, §5.3, since 1.6), so
   process that leaves the group (`setsid`) is not killed. At most
   `workers` programs run at once (§6).
 - When kinomi stops, the process groups of programs still running get
-  `SIGKILL` (they would not get kinomi's signal without a service manager).
+  `SIGKILL` (they would not get kinomi's signal without a service manager),
+  and no program is started after that.
 - Arguments are visible to all local users (`ps`). Passwords do not belong
   in `args`; use a program that reads them from a file (the documentation
   shows how for the common plugins).
@@ -903,7 +917,7 @@ offset_fail = "0s"        # default off; fail when the clock is further off
 | UP | `stratum 2, offset +3 ms` |
 | WARN | `stratum 2, offset -1.2 s, clock off` (beyond `offset_warn`) |
 | FAIL | `stratum 2, offset +5.0 s, clock off` (beyond `offset_fail`) |
-| FAIL | `server not synchronized` (leap indicator 3 or stratum 16), `server refused (kiss-o'-death)` (stratum 0: rate limit or access denied), `invalid reply`, `timeout`, `connection refused` (the port is closed), `host not found`, `network unreachable` |
+| FAIL | `server not synchronized` (leap indicator 3 or stratum 16), `server refused (kiss-o'-death)` (stratum 0: rate limit or access denied), `invalid reply`, `timeout`, `connection refused` (the port is closed), `host not found`, `host unreachable`, `network unreachable` |
 
 - Compatibility: a new monitor type, a 1.x minor release (§16).
 
@@ -1055,7 +1069,8 @@ A `reminder` replaces a reminder of the same monitor still waiting in
 that notifier's queue (logged `ok=false msg="dropped (a newer reminder is
 waiting)"`), and gets a single attempt if the notifier's last message
 failed. A queue holds at most 500 messages; beyond, the oldest reminder
-(or else the oldest message) is dropped and logged the same way. Every result is logged:
+(or else the oldest message) is dropped (logged `ok=false msg="dropped (too
+many messages waiting)"`). Every result is logged:
 
 ```
 2026-10-22T14:05:11Z event=NOTIFY monitor=blog notifier=phone kind=down ok=true
@@ -1069,8 +1084,10 @@ is sent to them, with the time and reason of the change, at the first
 result after the start if the monitor is still DOWN, and at once for a push
 monitor (it is not checked after a start). Which notifiers delivered it is
 kept in the state file (`down_delivered`) and follows from the
-`event=NOTIFY ... kind=down ok=true` lines of the log. Reminders keep their schedule across
-restarts: every `resend_interval` after the monitor went DOWN
+`event=NOTIFY ... kind=down ok=true` lines of the log (a state file
+written before 1.6 does not tell: nothing is sent again). Reminders keep
+their schedule across restarts: every `resend_interval` after the monitor
+went DOWN
 (`state_since`); one that was due while kinomi was not running is not sent
 late. After a maintenance window the state
 machine continues: a monitor that was DOWN before the window and is UP after
@@ -1101,6 +1118,10 @@ Endpoint URLs may be `http://` (e.g. ntfy or Gotify in the LAN) or
 `https://`, never with a user name or password in the URL. Redirects are not
 followed. Errors are logged as coarse classes (`HTTP 401`, `timeout`, `TLS
 certificate expired`, ...), never with the server's response.
+Tokens sent in a header (ntfy, Gotify, Matrix) must be printable ASCII
+without spaces (`check-config` error), and `check-config` warns if one is
+sent over `http://` to a host other than `localhost` or a loopback
+address (since 1.6).
 
 ```toml
 # notifications/hook.toml: HTTP POST with a JSON body
@@ -1199,7 +1220,10 @@ to = ["admin@example.org"]       # 1-20 addresses
   parsed again only when a line end arrived (fuzz target `mail_reply`).
   Errors are kinomi's own classes: `SMTP 535 after AUTH`, `SMTP 550 after
   RCPT TO`, `SMTP: invalid reply`, `SMTP: server offers no STARTTLS`,
-  `SMTP: server offers no AUTH PLAIN or LOGIN`, and the connection and
+  `SMTP: server offers no AUTH PLAIN or LOGIN`, `SMTP: timeout after the
+  message (maybe sent; not sent again)` (no answer to the end of the
+  message, since 1.6; also `connection closed` and the like), and the
+  connection and
   TLS classes of §4.4 (`timeout`, `connection refused`, `connection
   closed`, `TLS certificate expired`, ...); never the server's text.
 - Compatibility: a new notifier type, a 1.x minor release (§16).
@@ -1375,10 +1399,10 @@ All timestamps stored are **UTC, RFC 3339, second precision**.
   shutdown (SIGTERM/SIGINT) to reduce SD card wear.
 - Files older than `log_retention` (whole days) are deleted after each
   midnight UTC, and at the first flush after startup if the newest log
-  file is from the day before or today. Only when the date moved on by
-  exactly one day: a clock that is far ahead for a moment (a bad
-  real-time clock, a wrong NTP answer) deletes nothing; after a longer
-  pause the cleanup comes a day later.
+  file is from the day before (from today: at the next midnight). Only
+  when the date moved on by exactly one day (since 1.6): a clock that is
+  far ahead for a moment (a bad real-time clock, a wrong NTP answer)
+  deletes nothing; after a longer pause the cleanup comes a day later.
 - A write that fails part-way (disk full) is taken back (the file is cut
   to its previous length), so the next attempt does not write lines
   twice; a line cut off by a power cut gets its line end before new
@@ -1386,7 +1410,9 @@ All timestamps stored are **UTC, RFC 3339, second precision**.
 
 ### 7.2 State files (derived, human-readable)
 - One TOML file per monitor: `{data_dir}/state/{monitor}.toml`, written every
-  `state_interval` and on shutdown, atomically (write temp file + rename).
+  `state_interval` and on shutdown, atomically (write temp file + rename;
+  the file and, since 1.6, its directory are synced, so the rename
+  survives a power cut).
 - Contains current state, the heartbeat bar and aggregates, and is enough to
   render pages without reading logs:
 
@@ -1433,13 +1459,13 @@ changes = [
 - At startup, kinomi loads state files and **replays log lines after
   `covered_until`** (and the events of that second beyond `covered_events`).
   `covered_until` is the time of the last event processed, not the latest
-  time seen: after a clock that was far ahead for a while is right again,
-  the events from then on are still replayed (the few events from the
-  wrong time may then count twice).
+  time seen (since 1.6): after a clock that was far ahead for a while is
+  right again, the events from then on are still replayed (the few events
+  from the wrong time may then count twice).
 - The hourly and daily totals are pruned by age only down to the number
   they keep (48 hours, `history_retention` days), and the 24 h and 30 d
   windows ignore totals in the future: a result with a clock far ahead
-  cannot wipe the history.
+  cannot wipe the history (since 1.6).
 - `uptime-kinomi rebuild-state` regenerates all state files from the logs
   (limited to what `log_retention` still holds). Deleting the state directory
   is safe for everything within the log retention; daily totals older than
@@ -1557,8 +1583,10 @@ duration, last log flush).
 - HTML: valid HTML5, `<meta http-equiv="refresh">` per `auto_refresh`, dark mode
   via `prefers-color-scheme`, readable on phones, works in text browsers
   (lynx/w3m). No external resources (fonts, CDNs).
-- All user-provided strings are HTML/XML-escaped. `custom.css` is copied as-is
-  (trusted admin input).
+- All user-provided strings are HTML/XML-escaped. Characters XML 1.0 does
+  not allow (control characters other than tab and line breaks, U+FFFE,
+  U+FFFF) are dropped (since 1.6), so one cannot make a feed reader reject
+  the whole feed. `custom.css` is copied as-is (trusted admin input).
 
 ### 8.4 Rendering
 - A renderer thread runs every `render_interval`, only if a monitor's view
@@ -1663,8 +1691,9 @@ The built-in server is small and optional. Two documented modes:
   kinomi serves pages, Basic Auth and push.
 - **Mode B (paranoid):** the reverse proxy serves `{output_dir}/public` and
   `{output_dir}/private` directly and does Basic Auth itself with the same
-  htpasswd file. Only `/push/` (and `/metrics`, if enabled) is proxied to
-  kinomi. Without push monitors and `/metrics`, `server.enabled = false`.
+  htpasswd file. Only `/push/`, `/healthz` (since 1.6) and `/metrics` (if
+  enabled) are proxied to kinomi. Without push monitors, `/metrics` and an
+  external check of `/healthz`, `server.enabled = false`.
 
 Example configs for nginx and Apache for both modes are shipped in `contrib/`.
 
@@ -1705,14 +1734,16 @@ Example configs for nginx and Apache for both modes are shipped in `contrib/`.
 
 ### 9.4 Hardening
 - Request parsing with `httparse`; request head max 8 KiB (`431` beyond),
-  max 32 headers; request bodies are never parsed.
+  max 32 headers; request bodies are never parsed. A head may also end
+  with bare line feeds (`\n\n`, since 1.6), as httparse accepts them.
 - `Connection: close` (no keep-alive); the whole request head must arrive
   within 5 s of the connection being accepted (one deadline, not per
   read, and the time waiting for a handler counts, so slow or idle
   clients cannot hold handlers), write timeout 10 s. 4 connections are
   served at a time and 12 more wait; any further connection is closed at
   once. One client address may hold at most 8 of them (more than a
-  browser opens), except loopback (a reverse proxy).
+  browser opens; since 1.6), except loopback (a reverse proxy on the same
+  machine; one on another machine counts as one client).
 - Methods: `GET` and `HEAD`; on `/push/` `GET` and `POST` only. Anything else
   gets `405` with the right `Allow` header. Routing uses the decoded path.
 - `Host` header must match `hostnames` → otherwise `421`, with a short text that
@@ -1756,7 +1787,9 @@ kinomi_monitor_cert_expiry_timestamp_seconds{monitor="blog"} 1796083200
 `kinomi_monitor_up` is the current health: 1 for UP and WARN, 0 for PENDING
 and DOWN (a failure is in progress, even if retries are left; the uptime
 ratio counts PENDING as up). Monitors without data or in maintenance are
-left out of it. Response times are averages over successful checks in
+left out of it. The uptime ratio has 5 decimals, rounded down like on the
+pages (since 1.6), so one failed check in 30 days is not `1.00000`.
+Response times are averages over successful checks in
 seconds (base unit, millisecond precision). Disabled monitors are
 left out of all per-monitor metrics, and values without data are left out.
 
@@ -1781,10 +1814,12 @@ kinomi runs on Linux only (§1), with the static musl binaries of §12.
   again every 30 s until it answers or 15 minutes have passed, in a
   thread of its own). It is logged as `event=CLOCK_CHECK server=... ok=true
   offset_ms=N` (positive: the system clock is behind) or `ok=false` with
-  `msg=timeout`, `"host not found"`, `"connection refused"`, `"server not
-  synchronized"`, `"server refused (kiss-o'-death)"` or `"invalid
-  reply"` (since 1.5 these classes come at once instead of after the
-  timeout), and an offset of more than 10 s is a warning on stderr.
+  `msg=timeout`, `"host not found"`, `"host unreachable"`, `"network
+  unreachable"`, `"connection refused"`, `"server not synchronized"`,
+  `"server refused (kiss-o'-death)"` or `"invalid reply"` (since 1.5
+  these classes come at once instead of after the timeout, since 1.6 also
+  an ICMP "host unreachable"), and an offset of more than 10 s is a
+  warning on stderr.
   kinomi does not set the clock (that needs root, §10.6); the offset is
   used to measure a gap (§10.7). The request carries a random nonce
   instead of the time (RFC 9109), and a reply is only accepted if it
@@ -1872,7 +1907,7 @@ Exit codes: 0 ok, 1 runtime error, 2 configuration or usage error,
   `LogsDirectory=`, `RuntimeDirectory=` and `Nice=10`.
 - `nginx/mode-a.conf`, `nginx/mode-b.conf`, `apache/mode-a.conf`,
   `apache/mode-b.conf`: reverse proxy examples for both modes (§9.1),
-  including `/push/` and `/metrics` in mode B.
+  including `/push/`, `/healthz` and `/metrics` in mode B.
 - `ansible-role-user/` and `ansible-role-root/`: Ansible roles. Both enable
   lingering, deploy the configuration and the user units, and check the
   configuration in an emptied staging directory with `check-config` before
@@ -1963,7 +1998,8 @@ notifications = ["phone"]    # default: [defaults] notifications
 ```
 
 - **Start of the gap:** at the start, before it writes anything, kinomi
-  reads the last line of the newest log file (the last 8 KiB of it). Its
+  reads the last line of the newest log file (the last 8 KiB of it; a
+  line cut off by a power cut is skipped, since 1.6). Its
   time is when the previous run ended; `event=STOP` there means kinomi was
   stopped (`msg=stopped`), anything else that it lost power or crashed
   (`msg="power loss or crash"`). Log lines are written every
@@ -2156,8 +2192,9 @@ signed release for the same platform. The uptime-kinomi binary never runs
    CPU (e.g. an ARMv7 build on a Pi 1).
 6. **Replace atomically:** the current binary is kept as `<name>.old`
    (e.g. `uptime-kinomi.old`; hard link, or copy), then the new one is
-   renamed into place. A running service keeps using the old program until
-   it is restarted.
+   renamed into place, with the mode 0755 whatever the umask, and the
+   directory is synced (since 1.6). A running service keeps using the old
+   program until it is restarted.
 7. **Tell the user** to restart the service (e.g.
    `systemctl --user restart uptime-kinomi`); kinomi does not restart services
    itself.
@@ -2172,8 +2209,10 @@ it back into place (the newer binary is discarded).
 `uptime-kinomi-update.service` (a oneshot user unit) once a week at a
 random point in the week that stays the same for each machine
 (`RandomizedDelaySec=1w`, `FixedRandomDelay=true`: derived from the machine
-ID), so installations do not all update at the same moment
-(`Persistent=true`: a missed run is made up after boot). The service:
+ID, systemd 247 or newer), so installations do not all update at the same
+moment (`Persistent=true`: a missed run is made up after boot). Before
+1.6, it ran on Mondays at 04:00 plus up to 2 h; `install.sh` and the
+Ansible roles write the new timer when they run again. The service:
 
 1. runs `self-update`; if the version did not change, it stops (exit 0);
 2. runs `check-config` with the new version; if that fails, it runs
@@ -2229,6 +2268,10 @@ text = """
 The router is being updated. Internet will be unavailable for a few minutes.
 """   # optional plain text, max 4 KiB; paragraphs separated by empty lines, no Markdown/HTML
 ```
+
+- Control characters in `text` other than line breaks and tabs are left
+  out of the pages and the feed (XML does not allow them, §8.3);
+  `check-config` warns about them (since 1.6).
 
 - Shown on the pages above the monitors: **ongoing** (started, not ended),
   **scheduled** (start in the future) and **resolved** (ended within the

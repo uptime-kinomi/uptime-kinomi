@@ -146,7 +146,8 @@ Choosing interval, timeout and retries
 
 ``resend_interval``
    A reminder while a monitor stays DOWN, e.g. ``"6h"``. Useful for things
-   that are easy to forget, such as a backup that keeps failing.
+   that are easy to forget, such as a backup that keeps failing. Below
+   ``"1m"``, ``check-config`` warns: that many reminders flood your phone.
 
 Pausing a monitor
 -----------------

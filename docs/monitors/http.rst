@@ -142,9 +142,11 @@ monitor. To check that a redirect works, follow it:
    :language: toml
    :caption: monitors/old-domain.toml
 
-A redirect from ``https://`` to ``http://`` always fails the check. Basic
-Auth credentials and custom headers are only sent to the original server,
-never to another one that a redirect points to.
+Only ``301``, ``302``, ``303``, ``307`` and ``308`` are followed; another
+``3xx`` such as ``304`` is the answer like any other status. A redirect from
+``https://`` to ``http://`` always fails the check. Basic Auth credentials
+and custom headers are only sent to the original server, never to another
+one that a redirect points to.
 
 A router or NAS in your network
 -------------------------------

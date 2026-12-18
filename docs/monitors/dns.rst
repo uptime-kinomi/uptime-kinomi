@@ -34,7 +34,9 @@ Ask it directly:
    :caption: monitors/pihole.toml
 
 Without ``server``, kinomi asks the first ``nameserver`` from
-``/etc/resolv.conf``, i.e. the same server the Pi itself uses.
+``/etc/resolv.conf``, i.e. the same server the Pi itself uses. That may be
+the router's link-local IPv6 address with its interface, as
+NetworkManager writes it (``fe80::1%wlan0``).
 
 Your domain points to your server
 ---------------------------------

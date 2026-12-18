@@ -152,6 +152,12 @@ it was not delivered; ``msg`` says why:
      - A certificate problem of the service.
    * - ``exit 1``
      - A ``command`` notifier's program failed (:doc:`command`).
+   * - ``dropped (a newer reminder is waiting)``
+     - Not sent: the channel was slow or down, and a newer reminder of
+       the same monitor took its place.
+   * - ``dropped (too many messages waiting)``
+     - Not sent: the channel was down for so long that 500 messages were
+       waiting for it.
 
 To find all failed notifications:
 
@@ -178,4 +184,5 @@ Common keys
 Then the section of the type (``[ntfy]``, ``[gotify]``, ...), described on
 the pages above. URLs of web-based notifiers may be ``http://`` (e.g. a
 server in your LAN) or ``https://``, never with a user name and password
-in the URL.
+in the URL. ``check-config`` warns if a token (ntfy, Gotify, Matrix)
+would travel over ``http://`` to another machine.

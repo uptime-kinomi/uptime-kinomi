@@ -103,11 +103,16 @@ pub fn parse(id: &str, text: &str, pages: &[Page], p: &mut FileProblems) -> Opti
     if raw.text.len() > MAX_TEXT {
         p.error(format!("text must be at most {MAX_TEXT} bytes"));
     }
-    // Other control characters are not allowed in XML (the Atom feed).
+    // Other control characters are not allowed in XML: the Atom feed
+    // leaves them out. A warning, not an error: such a file was accepted
+    // before 1.6 (SPEC.md §16).
     if raw.text.chars().any(|c| {
         (c.is_control() && !matches!(c, '\n' | '\r' | '\t')) || c == '\u{fffe}' || c == '\u{ffff}'
     }) {
-        p.error("text must not contain control characters other than line breaks and tabs");
+        p.warning(
+            "text contains control characters other than line breaks and tabs; \
+             they are left out of the pages and the feed",
+        );
     }
     let paragraphs = raw
         .text
@@ -150,6 +155,22 @@ mod tests {
         assert_eq!(i.start, 1_792_684_800); // 16:00 UTC
         assert_eq!(i.end, Some(1_792_688_400));
         assert_eq!(i.paragraphs, ["The router is being updated.", "Back soon."]);
+    }
+
+    #[test]
+    fn control_characters_in_the_text_only_warn() {
+        // Accepted before 1.6: still accepted, with a warning.
+        let (i, problems) = parse_text(
+            "config_version = 1\ntitle = \"T\"\nseverity = \"info\"\nstart = \"2026-10-22T18:00:00Z\"\ntext = \"bad \\u0001 char\"\n",
+        );
+        assert!(i.is_some(), "{problems:?}");
+        let found: Vec<String> = problems.all().map(|p| p.to_string()).collect();
+        assert!(
+            found.len() == 1
+                && found[0].contains("warning")
+                && found[0].contains("control characters"),
+            "{found:?}"
+        );
     }
 
     #[test]
