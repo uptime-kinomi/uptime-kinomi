@@ -1693,9 +1693,12 @@ Example configs for nginx and Apache for both modes are shipped in `contrib/`.
 - Request parsing with `httparse`; request head max 8 KiB (`431` beyond),
   max 32 headers; request bodies are never parsed.
 - `Connection: close` (no keep-alive); the whole request head must arrive
-  within 5 s (one deadline, not per read, so slow clients cannot hold a
-  handler), write timeout 10 s. 4 connections are served at a time and 12 more wait; any
-  further connection is closed at once.
+  within 5 s of the connection being accepted (one deadline, not per
+  read, and the time waiting for a handler counts, so slow or idle
+  clients cannot hold handlers), write timeout 10 s. 4 connections are
+  served at a time and 12 more wait; any further connection is closed at
+  once. One client address may hold at most 8 of them (more than a
+  browser opens), except loopback (a reverse proxy).
 - Methods: `GET` and `HEAD`; on `/push/` `GET` and `POST` only. Anything else
   gets `405` with the right `Allow` header. Routing uses the decoded path.
 - `Host` header must match `hostnames` → otherwise `421`, with a short text that

@@ -30,8 +30,9 @@ const HANDLERS: usize = 4;
 /// Connections waiting for a handler; more are closed at once.
 const BACKLOG: usize = 12;
 /// Connections (queued or being served) per client address, except
-/// loopback (a reverse proxy): one client cannot take every handler.
-const PER_CLIENT: usize = 4;
+/// loopback (a reverse proxy): one client cannot take every place. Above
+/// the 6 parallel connections a browser opens per host.
+const PER_CLIENT: usize = 8;
 
 const CSP: &str = "default-src 'none'; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 

@@ -80,7 +80,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - The built-in server counts the time a connection waits for a handler
   against its 5 s for the request head, and a client address other than
-  loopback (a reverse proxy) may hold at most 4 connections: a few idle
+  loopback (a reverse proxy) may hold at most 8 connections: a few idle
   connections from one machine could block it for many seconds, also for
   push requests.
 - TOML errors no longer show the line of the file: it could hold a
