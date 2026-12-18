@@ -54,7 +54,11 @@ pub fn esc(text: &str) -> String {
 
 pub fn format_time(tz: &TimeZone, unix: i64, pattern: &str) -> String {
     jiff::Timestamp::from_second(unix)
-        .map(|t| t.to_zoned(tz.clone()).strftime(pattern).to_string())
+        .map(|t| {
+            t.to_zoned_datetime(tz.clone())
+                .strftime(pattern)
+                .to_string()
+        })
         .unwrap_or_else(|_| "?".into())
 }
 

@@ -131,7 +131,7 @@ impl Maintenance {
     /// follow daylight saving time changes.
     fn starts(&self, tz: &TimeZone, from: i64, to: i64) -> Vec<i64> {
         let to_unix = |dt: DateTime| {
-            dt.to_zoned(tz.clone())
+            dt.to_zoned_datetime(tz.clone())
                 .ok()
                 .map(|z| z.timestamp().as_second())
         };
@@ -205,7 +205,7 @@ mod tests {
     fn at(text: &str, tz: &TimeZone) -> i64 {
         text.parse::<DateTime>()
             .unwrap()
-            .to_zoned(tz.clone())
+            .to_zoned_datetime(tz.clone())
             .unwrap()
             .timestamp()
             .as_second()

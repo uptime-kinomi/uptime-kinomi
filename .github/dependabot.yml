@@ -9,7 +9,17 @@ updates:
     directory: /
     schedule:
       interval: monthly
+    # From 3.6 on, ureq's "rustls" feature brings aws-lc-rs (a C library)
+    # instead of ring; see Cargo.toml.
+    ignore:
+      - dependency-name: ureq
+        versions: [">=3.6"]
   - package-ecosystem: cargo
     directory: /fuzz
     schedule:
       interval: monthly
+    # From 3.6 on, ureq's "rustls" feature brings aws-lc-rs (a C library)
+    # instead of ring; see Cargo.toml.
+    ignore:
+      - dependency-name: ureq
+        versions: [">=3.6"]

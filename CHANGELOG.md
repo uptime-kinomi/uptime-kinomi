@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Updated dependencies: jiff 1.1 (its first stable major version; time
+  zones and maintenance windows unchanged), ureq 3.5.2, rustls 0.23.49,
+  toml 1.2, signal-hook 0.4.6, webpki-roots 1.0.12 (current Mozilla root
+  certificates); fewer crates in the build. ureq stays on 3.5: from 3.6
+  on it would bring the aws-lc C library instead of ring.
 - Upgrade test: also reads the data written by 1.6.0.
 
 ## [1.6.0] - 2026-12-18

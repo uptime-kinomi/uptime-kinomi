@@ -255,6 +255,10 @@ pub fn rate_expiry(
 }
 
 fn client_config(verify: bool) -> Result<ClientConfig, rustls::Error> {
+    // ring on purpose (AGENTS.md: no C library, cross builds down to
+    // ARMv6), as ureq uses it. rustls 0.23.48 marks it deprecated only
+    // because ring has no post-quantum key exchange; it works as before.
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let builder = ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()?;
@@ -535,6 +539,7 @@ pub mod testing {
 
     /// A TLS server setup with `cert` (and its key).
     pub fn server_config(cert: &'static [u8]) -> Arc<ServerConfig> {
+        #[allow(deprecated)] // see client_config
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         Arc::new(
             ServerConfig::builder_with_provider(provider)

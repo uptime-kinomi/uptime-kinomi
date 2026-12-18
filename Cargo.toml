@@ -17,7 +17,10 @@ minisign-verify = "0.3"
 # SHA-256 for self-update. Already in the tree through rustls, so no extra crate.
 ring = { version = "0.17", default-features = false }
 # Outbound HTTPS: rustls + ring + bundled Mozilla root certificates, no gzip.
-ureq = { version = "3.5", default-features = false, features = ["rustls"] }
+# Kept on 3.5: from 3.6 on, ureq's "rustls" feature brings the aws-lc-rs
+# provider (a C library) instead of ring; moving on needs
+# "rustls-no-provider" and the ring provider set on every agent.
+ureq = { version = "~3.5", default-features = false, features = ["rustls"] }
 # Direct use only for error classification and certificate checks; already
 # in the tree through ureq (same version, ring provider, no aws-lc).
 rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
@@ -26,7 +29,7 @@ signal-hook = { version = "0.4", default-features = false }
 # Mozilla CA roots for the certificate expiry check (already used by ureq).
 webpki-roots = "1"
 # Time zones for status pages, from the system tz database only.
-jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 # bcrypt core for htpasswd (format handling is ours: no alloc, no 2nd getrandom).
 bcrypt = { version = "0.19", default-features = false }
 # Inbound HTTP request parsing for the built-in server.
