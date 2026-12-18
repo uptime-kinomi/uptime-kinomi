@@ -35,7 +35,9 @@ Keywords in this document: **MUST**, **SHOULD**, **MAY** as in RFC 2119.
     supported by rustls as a production provider, and wiring one in by
     hand would be kinomi's own cryptography.
   - **Cost:** a C compiler for the build (in the `cross` images and on
-    every Linux system with `gcc`), a larger binary, and C code that
+    every Linux system with `gcc`), a larger binary (+0.3 MB on armv6,
+    +0.7 MB on x86_64), more CPU per handshake (about 55 ms on a Pi 1,
+    see the resource targets above), and C code that
     `forbid(unsafe_code)` does not cover. AWS-LC is widely used (the
     default provider of rustls and of the AWS SDKs), fuzzed upstream,
     formally verified in parts, and its security advisories reach
@@ -92,6 +94,13 @@ pages and 100 badges, over 10 minutes:
 On the same Pi with 1.6 (66 monitors of all 12 types, 2 notifiers), on
 2026-12-18: 5.6 MB resident, 16 threads (since 1.6 one per notifier and
 one that hands them their messages), binary 3.9 MB.
+
+Post-quantum TLS with AWS-LC (since 1.7, §1), measured on the same Pi on
+2026-12-18 against 1.6 (ring), with 4 TLS checks every 10 s: about 55 ms
+more CPU time per TLS handshake (the ML-KEM key is made for every
+handshake, also when the server picks X25519), each check 25-45 ms
+slower, peak memory +0.5 MB, binary 4.2 MB (armv6; AWS-LC is built for
+size). Ten HTTPS monitors at one check a minute cost about 1 % more CPU.
 
 ---
 
