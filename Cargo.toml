@@ -54,3 +54,8 @@ panic = "deny"
 lto = true
 codegen-units = 1
 strip = true
+
+# AWS-LC (C, the one non-Rust dependency, SPEC.md §1) built for size: its
+# fast paths are many times what kinomi's few handshakes need.
+[profile.release.package.aws-lc-sys]
+opt-level = "s"
