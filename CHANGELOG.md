@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-19
+
+Post-quantum security: TLS connections offer the hybrid key exchange
+X25519MLKEM768, and releases are signed twice, with Ed25519 and the
+post-quantum SLH-DSA; `self-update` requires both from now on. For the
+TLS part, AWS-LC replaces ring as the crypto library, kinomi's one C
+dependency (SPEC.md §1). Existing configurations work unchanged.
+
 ### Security
 
 - Post-quantum TLS: outgoing connections (http monitors, TLS of tcp and
@@ -825,7 +833,8 @@ signing and self-update chain.
   (needs only curl and minisign) verifies, signs and publishes it on the
   maintainer's machine.
 
-[Unreleased]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.6.0...HEAD
+[Unreleased]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.7.0...HEAD
+[1.7.0]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.6.0...v1.7.0
 [1.6.0]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.5.0...v1.6.0
 [1.5.0]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/uptime-kinomi/uptime-kinomi/compare/v1.3.0...v1.4.0
