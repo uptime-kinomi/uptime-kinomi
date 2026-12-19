@@ -21,3 +21,7 @@ kinomi_release_url: https://github.com/uptime-kinomi/uptime-kinomi/releases/late
 kinomi_release_keys:
   - RWQWavktNED2FrnDC8yLcpUPBKv4JeUoguh4zMF2wCBxwRJKVs3vRZu3
   - RWSyZnlqX2HRasxyKYKZQUmcQYpm5e9zHsDUFWTgvWDerhQj+DccOfUH
+# Post-quantum (SLH-DSA, minisign 2) release keys, keys/ in the repository.
+kinomi_release_pq_keys:
+  - U0zJNcKoUZ6uqwqGmSINBw/hyEE7IGoPo/K4Et3ghzK3xOQDcLY6YZUl
+  - U0zAgzgVdWIVpMzTh25RbD2jYa03eMPJbdtNhJn+OgziMGpqImzaSnVy

@@ -11,8 +11,9 @@
 #   --no-auto-update  do not enable the weekly self-update timer
 #   --uninstall       stop and remove binary and service (keeps config and data)
 #
-# What it does: downloads the release for this CPU, verifies the minisign
-# signature of the checksums against the project's public keys (embedded
+# What it does: downloads the release for this CPU, verifies the two minisign
+# signatures of the checksums (Ed25519, and post-quantum SLH-DSA with
+# minisign 2 or OpenSSL 3.5) against the project's public keys (embedded
 # below) and the checksum of the binary, installs it to ~/.local/bin, creates
 # a starter configuration in ~/.config/uptime-kinomi (never overwrites one),
 # installs and starts a systemd user service, and enables a timer that runs
@@ -29,6 +30,9 @@ REPO="uptime-kinomi/uptime-kinomi"
 # The release public keys (keys/ in the repository, SPEC.md §12.1).
 KEY_PRIMARY="RWQWavktNED2FrnDC8yLcpUPBKv4JeUoguh4zMF2wCBxwRJKVs3vRZu3"
 KEY_BACKUP="RWSyZnlqX2HRasxyKYKZQUmcQYpm5e9zHsDUFWTgvWDerhQj+DccOfUH"
+# Post-quantum (SLH-DSA-SHA2-128s, minisign 2) release keys.
+KEY_PQ_PRIMARY="U0zJNcKoUZ6uqwqGmSINBw/hyEE7IGoPo/K4Et3ghzK3xOQDcLY6YZUl"
+KEY_PQ_BACKUP="U0zAgzgVdWIVpMzTh25RbD2jYa03eMPJbdtNhJn+OgziMGpqImzaSnVy"
 
 say() { printf '%s\n' "$*"; }
 step() { printf '==> %s\n' "$*"; }
@@ -116,9 +120,62 @@ verify_openssl() {
     return 1
 }
 
+# Verify a Minisign 2 signature (SLH-DSA-SHA2-128s, "SL") of $1 with the
+# signature file $2 using OpenSSL 3.5 or newer. Prints the trusted comment
+# on success.
+verify_openssl_pq() {
+    file=$1
+    sigfile=$2
+    w=$(mktemp -d)
+    sed -n 2p "$sigfile" | b64decode >"$w/sig" 2>/dev/null || {
+        rm -rf "$w"
+        return 1
+    }
+    trusted=$(sed -n 3p "$sigfile")
+    case "$trusted" in
+        "trusted comment: "*) comment=${trusted#trusted comment: } ;;
+        *)
+            rm -rf "$w"
+            return 1
+            ;;
+    esac
+    if [ "$(head -c 2 "$w/sig")" != "SL" ] || [ "$(wc -c <"$w/sig" | tr -d ' ')" != 7866 ]; then
+        rm -rf "$w"
+        return 1
+    fi
+    tail -c 7856 "$w/sig" >"$w/sig.bin"
+    head -c 10 "$w/sig" | tail -c 8 >"$w/sig.keyid"
+    # Signed: SHA-256 of the file, then the trusted comment; the context
+    # string is "minisign".
+    openssl dgst -sha256 -binary "$file" >"$w/msg"
+    printf '%s' "$comment" >>"$w/msg"
+    for key in "$KEY_PQ_PRIMARY" "$KEY_PQ_BACKUP"; do
+        printf '%s' "$key" | b64decode >"$w/pk"
+        [ "$(head -c 2 "$w/pk")" = SL ] || continue
+        head -c 10 "$w/pk" | tail -c 8 >"$w/pk.keyid"
+        cmp -s "$w/pk.keyid" "$w/sig.keyid" || continue
+        # SLH-DSA-SHA2-128s SubjectPublicKeyInfo prefix + the 32 key bytes.
+        printf '\060\060\060\013\006\011\140\206\110\001\145\003\004\003\024\003\041\000' >"$w/pk.der"
+        tail -c 32 "$w/pk" >>"$w/pk.der"
+        if openssl pkeyutl -verify -pubin -keyform DER -inkey "$w/pk.der" -rawin -in "$w/msg" \
+            -sigfile "$w/sig.bin" -pkeyopt context-string:minisign >/dev/null 2>&1; then
+            rm -rf "$w"
+            printf '%s\n' "$comment"
+            return 0
+        fi
+    done
+    rm -rf "$w"
+    return 1
+}
+
+# verify_minisign FILE SIGFILE KEY...: the trusted comment, if one of the
+# keys verifies the signature.
 verify_minisign() {
-    for key in "$KEY_PRIMARY" "$KEY_BACKUP"; do
-        if comment=$(minisign -V -m "$1" -x "$2" -P "$key" -Q 2>/dev/null); then
+    file=$1
+    sigfile=$2
+    shift 2
+    for key in "$@"; do
+        if comment=$(minisign -V -m "$file" -x "$sigfile" -P "$key" -Q 2>/dev/null); then
             printf '%s\n' "$comment"
             return 0
         fi
@@ -135,7 +192,8 @@ openssl_can_verify() {
 # Print the signed version of SHA256SUMS, or fail.
 verify_signature() {
     if have minisign; then
-        comment=$(verify_minisign "$1" "$2") || die "the signature of SHA256SUMS is INVALID; not installing"
+        comment=$(verify_minisign "$1" "$2" "$KEY_PRIMARY" "$KEY_BACKUP") ||
+            die "the signature of SHA256SUMS is INVALID; not installing"
     elif openssl_can_verify; then
         comment=$(verify_openssl "$1" "$2") || die "the signature of SHA256SUMS is INVALID; not installing"
     elif [ "${KINOMI_ALLOW_UNSIGNED:-}" = 1 ]; then
@@ -147,6 +205,35 @@ verify_signature() {
     case "$comment" in
         "uptime-kinomi "*) printf '%s\n' "${comment#uptime-kinomi }" ;;
         *) die "unexpected trusted comment in the signature: $comment" ;;
+    esac
+}
+
+minisign_can_verify_pq() {
+    have minisign && minisign -h 2>&1 | grep -q SLH-DSA
+}
+
+openssl_can_verify_pq() {
+    have openssl && openssl list -signature-algorithms 2>/dev/null | grep -q 'SLH-DSA-SHA2-128s'
+}
+
+# Print the version that the post-quantum signature (SHA256SUMS.minisig2)
+# names, "unchecked" if this system has no tool for it, or fail.
+verify_pq_signature() {
+    if minisign_can_verify_pq; then
+        comment=$(verify_minisign "$1" "$2" "$KEY_PQ_PRIMARY" "$KEY_PQ_BACKUP") ||
+            die "the post-quantum signature of SHA256SUMS is INVALID; not installing"
+    elif openssl_can_verify_pq; then
+        comment=$(verify_openssl_pq "$1" "$2") ||
+            die "the post-quantum signature of SHA256SUMS is INVALID; not installing"
+    else
+        say "note: the post-quantum signature is not checked here (needs minisign 2 or OpenSSL 3.5);" >&2
+        say "      the Ed25519 one is, and uptime-kinomi checks both for every update" >&2
+        printf 'unchecked\n'
+        return 0
+    fi
+    case "$comment" in
+        "uptime-kinomi "*) printf '%s\n' "${comment#uptime-kinomi }" ;;
+        *) die "unexpected trusted comment in the post-quantum signature: $comment" ;;
     esac
 }
 
@@ -415,12 +502,20 @@ main() {
     step "Downloading $asset"
     fetch "$base/SHA256SUMS" "$work/SHA256SUMS"
     fetch "$base/SHA256SUMS.minisig" "$work/SHA256SUMS.minisig" || die "the release has no signature (not published yet?)"
+    fetch "$base/SHA256SUMS.minisig2" "$work/SHA256SUMS.minisig2" ||
+        die "the release has no post-quantum signature (SHA256SUMS.minisig2)"
     fetch "$base/$asset" "$work/$asset"
 
     step "Checking the signature and the checksum"
     signed=$(verify_signature "$work/SHA256SUMS" "$work/SHA256SUMS.minisig")
     if [ -n "$version" ] && [ "$signed" != "$version" ] && [ "$signed" != unverified ]; then
         die "the signature is for $signed, not $version"
+    fi
+    if [ "$signed" != unverified ]; then
+        signed_pq=$(verify_pq_signature "$work/SHA256SUMS" "$work/SHA256SUMS.minisig2")
+        if [ "$signed_pq" != unchecked ] && [ "$signed_pq" != "$signed" ]; then
+            die "the two signatures name different versions ($signed and $signed_pq)"
+        fi
     fi
     expected=$(awk -v a="$asset" '$2 == a { print $1 }' "$work/SHA256SUMS")
     [ -n "$expected" ] || die "$asset is not listed in SHA256SUMS"

@@ -41,7 +41,10 @@ What you need
 * SSH access to the Pi with a key (``ssh-copy-id pi@raspberrypi.local``).
 * For ``ansible-role-user``: ``minisign`` on the Pi for the first
   installation (``sudo apt install minisign``). ``ansible-role-root``
-  installs it itself.
+  installs it itself. The post-quantum signature of a release is checked
+  with minisign 2 or OpenSSL 3.5 where the Pi has one (Raspberry Pi OS 13
+  has OpenSSL 3.5); kinomi itself checks both signatures for every
+  update.
 
 Step 1: get the roles
 ---------------------
